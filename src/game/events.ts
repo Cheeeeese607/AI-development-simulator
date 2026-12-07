@@ -1,4 +1,4 @@
-import { DATASET_OFFERS, SHADY_DATASET, generateEmployee, mulberry32, getHardware, FACTION_LABEL } from "./catalog";
+import { DATASET_OFFERS, DIFFICULTY_INFO, SHADY_DATASET, generateEmployee, mulberry32, getHardware, FACTION_LABEL } from "./catalog";
 import type { Employee, GameState, PendingEvent, Project } from "./types";
 import { addLog, clamp, dayOf, getEmployee, getProject, newId, pickOne, removeEmployee, rnd, toast, fmtMoney } from "./util";
 
@@ -27,6 +27,7 @@ const randModel = (s: GameState) => {
 };
 const nameOf = (s: GameState, id: string) => getEmployee(s, id)?.name ?? "某员工";
 const nextFundingAvailable = (s: GameState) => s.fundingRound < 4;
+const vcAmountFor = (s: GameState) => Math.round((500_000 * DIFFICULTY_INFO[s.difficulty ?? "normal"].fundingMult) / 10_000) * 10_000;
 
 export const EVENTS: EventDef[] = [
   // ----------------------------------------------------------------- training incidents (fired by engine)
@@ -334,13 +335,14 @@ export const EVENTS: EventDef[] = [
     id: "ev_vc", category: "投资", speaker: "投资人", weight: 6,
     eligible: (s) => (nextFundingAvailable(s) && s.reputation >= 15 ? {} : null),
     title: () => "VC 递来 Term Sheet",
-    text: (s) => `一家 VC 愿意给你们一笔“战略投资”，条件是你们要在 3 个月内发布一款商业化产品。当前声望：${Math.round(s.reputation)}。`,
+    text: (s) => `一家 VC 愿意给你们一笔“战略投资”（${fmtMoney(vcAmountFor(s))}），条件是你们要在 3 个月内发布一款商业化产品。当前声望：${Math.round(s.reputation)}。`,
     choices: [
-      { id: "take", label: "接受 $500,000", hint: "立即到账；声望 +5" },
+      { id: "take", label: "接受战略投资", hint: "立即到账；声望 +5" },
       { id: "decline", label: "婉拒", hint: "保持独立，团队士气 +4" },
     ],
     resolve: (s, ch) => {
-      if (ch === "take") { s.funds += 500000; s.reputation += 5; addLog(s, "business", "战略投资", "收到 $500,000 的战略投资", true); return "资金到账！"; }
+      const amt = vcAmountFor(s);
+      if (ch === "take") { s.funds += amt; s.reputation += 5; addLog(s, "business", "战略投资", `收到 ${fmtMoney(amt)} 的战略投资`, true); return `资金 ${fmtMoney(amt)} 到账！`; }
       for (const e of s.employees) e.morale = clamp(e.morale + 4, 0, 100); return "独立自主，天高海阔。";
     },
   },

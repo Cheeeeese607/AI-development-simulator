@@ -1,4 +1,6 @@
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
+
+export type Difficulty = "easy" | "normal" | "hard";
 
 export type Role = "algorithm" | "data" | "engineering" | "product" | "safety" | "ops";
 export type Faction = "academic" | "engineering" | "safety" | "neutral";
@@ -115,7 +117,8 @@ export interface ProjectLiveStats {
   knowledge: number;
   usability: number;
   safety: number;
-  efficiency: number;
+  speed: number;
+  value: number;
 }
 
 export interface BenchmarkResult {
@@ -125,7 +128,8 @@ export interface BenchmarkResult {
   knowledge: number;
   usability: number;
   safety: number;
-  efficiency: number;
+  speed: number;
+  value: number;
   overall: number;
   tier: Tier;
   rivalBeat: number;
@@ -211,8 +215,36 @@ export interface AnnualRankingEntry {
   art: number;
   agi: number;
   safety: number;
-  efficiency: number;
+  speed: number;
+  value: number;
   strategy?: ReleaseStrategy;
+}
+
+export interface NpcModel {
+  id: string;
+  name: string;
+  studio: string;
+  releasedAtDay: number;
+  releasedYear: number;
+  strategy: ReleaseStrategy;
+  coding: number;
+  art: number;
+  agi: number;
+  knowledge: number;
+  usability: number;
+  safety: number;
+  speed: number;
+  value: number;
+  overall: number;
+  highlight?: string;
+}
+
+export interface RivalStudioState {
+  id: string;
+  studio: string;
+  iteration: number;
+  nextReleaseDay: number;
+  lastOverall: number;
 }
 
 export interface AwardResult {
@@ -233,6 +265,7 @@ export interface AwardResult {
 
 export interface AnnualAwardsRecord {
   year: number;
+  themeTitle?: string;
   topRanking: AnnualRankingEntry[];
   awards: AwardResult[];
   totalCash: number;
@@ -288,6 +321,7 @@ export interface Settings {
 
 export interface GameState {
   version: number;
+  difficulty: Difficulty;
   companyName: string;
   level: number;
   techRoute: TechRoute | null;
@@ -306,6 +340,8 @@ export interface GameState {
   compute: ComputeState;
   projects: Project[];
   releasedModels: ReleasedModel[];
+  rivalStudios: RivalStudioState[];
+  npcModels: NpcModel[];
   candidates: Employee[];
   candidatesRefreshDay: number;
   pendingEvent: PendingEvent | null;

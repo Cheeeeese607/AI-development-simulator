@@ -98,7 +98,8 @@ describe("Game Engine Simulation", () => {
       knowledge: 85,
       usability: 50,
       safety: 60,
-      efficiency: 90,
+      speed: 86,
+      value: 92,
       overall: 78,
       tier: "A",
       rivalBeat: 4,
@@ -111,7 +112,8 @@ describe("Game Engine Simulation", () => {
       knowledge: 60,
       usability: 92,
       safety: 65,
-      efficiency: 70,
+      speed: 75,
+      value: 70,
       overall: 78,
       tier: "A",
       rivalBeat: 4,
@@ -124,7 +126,8 @@ describe("Game Engine Simulation", () => {
       knowledge: 80,
       usability: 55,
       safety: 96,
-      efficiency: 70,
+      speed: 68,
+      value: 72,
       overall: 80,
       tier: "S",
       rivalBeat: 5,
@@ -254,15 +257,23 @@ describe("Game Engine Simulation", () => {
     expect(sawPayday).toBe(true);
   });
 
-  it("runs Jan 1 global ranking & awards starting Year 2 while calibrating Year 1 difficulty", () => {
+  it("runs Jan 1 global ranking & awards starting Year 2 with 8 awards and dynamic NPC rivals", () => {
     let s = createInitialState("年度评选测试");
     s.funds = 500_000;
-    // Give Year 1 a realistic mid-high player model (overall 73, coding 83)
+    // Advance through Year 1 partway so NPC studios actively release iterative models
+    for (let d = 0; d < 220; d++) {
+      s = advanceMinutes(s, 1440);
+      if (s.pendingEvent) s.pendingEvent = null;
+    }
+    const npcReleases = s.npcModels.filter((m) => m.releasedAtDay > 1);
+    expect(npcReleases.length).toBeGreaterThanOrEqual(12);
+
+    // Give Year 1 a realistic mid-high player model with strong coding, speed & value
     s.releasedModels.push({
       id: "mdl_y1",
       name: "GarageCoder-1.0",
       track: "side",
-      architecture: "transformer",
+      architecture: "moe",
       focus: "coding",
       releaseStrategy: "open",
       releasedAtMinute: 90 * 1440,
@@ -270,14 +281,15 @@ describe("Game Engine Simulation", () => {
       servingTflops: 20,
       storageTB: 0.4,
       metrics: {
-        coding: 84,
+        coding: 88,
         art: 25,
-        agi: 55,
+        agi: 58,
         knowledge: 70,
         usability: 72,
         safety: 78,
-        efficiency: 88,
-        overall: 73,
+        speed: 90,
+        value: 92,
+        overall: 74,
         tier: "A",
         rivalBeat: 3,
         hallucination: 12,
@@ -296,9 +308,8 @@ describe("Game Engine Simulation", () => {
       decay: 1,
     });
 
-    // Jump close to end of Year 1 (day 359 -> cross into day 361 = Year 2, Jan 1)
-    s.totalMinutes = 359 * 1440;
-    for (let i = 0; i < 3; i++) {
+    // Advance from Day 221 to Year 2 Jan 1 (Day 361)
+    for (let i = 0; i < 150; i++) {
       s = advanceMinutes(s, 1440);
       if (s.pendingEvent) s.pendingEvent = null;
       if (s.pendingAwards) break;
@@ -306,16 +317,63 @@ describe("Game Engine Simulation", () => {
 
     expect(s.pendingAwards).not.toBeNull();
     expect(s.pendingAwards!.year).toBe(2);
+    expect(s.pendingAwards!.awards.length).toBe(8);
+    expect(s.pendingAwards!.awards.some((a) => a.id === "best_speed")).toBe(true);
+    expect(s.pendingAwards!.awards.some((a) => a.id === "best_value")).toBe(true);
     expect(s.awardHistory.length).toBe(1);
     const overallAward = s.pendingAwards!.awards.find((a) => a.id === "best_overall")!;
-    // Modest overall-73 model gets beaten by OpenMinds GPT-Y1 (80)
+    // Modest overall-74 model should be overtaken by dynamically iterated Year 1 rivals
     expect(overallAward.playerOutcome).not.toBe("winner");
-    // Strong specialist coding/efficiency can still win or earn nominations
-    const codingAward = s.pendingAwards!.awards.find((a) => a.id === "best_coding")!;
-    expect(["winner", "nominee"]).toContain(codingAward.playerOutcome);
+    // Strong specialist speed/value can earn a win or nomination
+    const speedAward = s.pendingAwards!.awards.find((a) => a.id === "best_speed")!;
+    expect(["winner", "nominee"]).toContain(speedAward.playerOutcome);
   });
 
-  it("visualizes incremental model liveStats growth during data & training", () => {
+  it("initializes difficulty starting funds (300k/150k/100k) and scales budgets/revenue", () => {
+    const easy = createInitialState("简单公司", "easy");
+    const normal = createInitialState("普通公司", "normal");
+    const hard = createInitialState("困难公司", "hard");
+
+    expect(easy.funds).toBe(300_000);
+    expect(normal.funds).toBe(150_000);
+    expect(hard.funds).toBe(100_000);
+    expect(easy.difficulty).toBe("easy");
+    expect(normal.difficulty).toBe("normal");
+    expect(hard.difficulty).toBe("hard");
+
+    const bp = getBlueprint("s_code");
+    const bEasy = estimateProjectBudget(bp, [easy.employees[0]], [easy.datasets[0]], bp.minTflops, "easy");
+    const bHard = estimateProjectBudget(bp, [hard.employees[0]], [hard.datasets[0]], bp.minTflops, "hard");
+    expect(bHard.total).toBeGreaterThan(bEasy.total);
+
+    const sampleMetrics: BenchmarkResult = {
+      coding: 80,
+      art: 50,
+      agi: 70,
+      knowledge: 75,
+      usability: 70,
+      safety: 72,
+      speed: 82,
+      value: 84,
+      overall: 76,
+      tier: "A",
+      rivalBeat: 4,
+      hallucination: 12,
+    };
+    const revEasy = computeRevenue(
+      easy,
+      { metrics: sampleMetrics, track: "flagship", techScore: 75, userScore: 72, hallucinationRate: 12, releaseStrategy: "closed" },
+      { cRevenue: 0 },
+    );
+    const revHard = computeRevenue(
+      hard,
+      { metrics: sampleMetrics, track: "flagship", techScore: 75, userScore: 72, hallucinationRate: 12, releaseStrategy: "closed" },
+      { cRevenue: 0 },
+    );
+    expect(revEasy.a + revEasy.b + revEasy.c).toBeGreaterThan(revHard.a + revHard.b + revHard.c);
+  });
+
+  it("visualizes incremental model liveStats growth including speed and value", () => {
     let s = createInitialState("可视化成长测试");
     s.funds = 500_000;
     s = startProject(s, {
@@ -327,11 +385,15 @@ describe("Game Engine Simulation", () => {
       allocatedTflops: 160,
     });
     expect(s.projects[0].liveStats.coding).toBe(0);
+    expect(s.projects[0].liveStats.speed).toBe(0);
+    expect(s.projects[0].liveStats.value).toBe(0);
 
     // Advance partway through workday (starting 08:50 -> +4h = 12:50)
     s = advanceMinutes(s, 240);
     const mid = s.projects[0].liveStats.coding;
     expect(mid).toBeGreaterThan(0);
+    expect(s.projects[0].liveStats.speed).toBeGreaterThan(0);
+    expect(s.projects[0].liveStats.value).toBeGreaterThan(0);
 
     // Advance further across multiple days into training
     for (let i = 0; i < 6; i++) {

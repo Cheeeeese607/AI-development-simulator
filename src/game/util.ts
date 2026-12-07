@@ -154,3 +154,30 @@ export function dailyRevenueTotal(state: GameState): number {
     .filter((m) => m.status !== "retired")
     .reduce((s, m) => s + m.revenue.a + m.revenue.b + m.revenue.c, 0);
 }
+
+export interface EightMetricsInput {
+  coding: number;
+  art: number;
+  agi: number;
+  knowledge: number;
+  usability: number;
+  safety: number;
+  speed: number;
+  value: number;
+}
+
+/** Shared 8-metric overall score formula used by both player benchmarks and NPC models. */
+export function computeOverallScore(m: EightMetricsInput): number {
+  const weighted =
+    0.18 * m.coding +
+    0.1 * m.art +
+    0.18 * m.agi +
+    0.16 * m.knowledge +
+    0.1 * m.usability +
+    0.1 * m.safety +
+    0.09 * m.speed +
+    0.09 * m.value;
+  const sorted = [m.coding, m.art, m.agi, m.knowledge, m.usability, m.safety, m.speed, m.value].sort((a, b) => b - a);
+  const top2 = (sorted[0] + sorted[1]) / 2;
+  return clamp(Math.round(0.7 * weighted + 0.3 * top2), 5, 100);
+}

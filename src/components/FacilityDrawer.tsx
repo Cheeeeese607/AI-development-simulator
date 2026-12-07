@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, type AuthUser, type CloudSaveMeta } from "../api/client";
 import { PixelAvatar } from "../canvas/PixelAvatar";
 import {
   DATASET_OFFERS,
+  DIFFICULTY_INFO,
   FACTION_LABEL,
   FUNDING,
   HARDWARE,
@@ -13,7 +14,7 @@ import {
   SYNERGIES,
   TRAITS,
   activeSynergies,
-  generateAnnualRivals,
+  getAnnualTheme,
 } from "../game/catalog";
 import { servingTflops, trainingTflops, usedTflops } from "../game/engine";
 import { STRATEGY_INFO, predictSchedule } from "../game/formulas";
@@ -37,6 +38,7 @@ import {
   usedStorageTB,
 } from "../game/util";
 import { PxIcon, type PxIconName } from "./PixelIcons";
+import { TurnstileWidget, type TurnstileWidgetHandle } from "./TurnstileWidget";
 
 export type FacilityTab =
   | "staff"
@@ -57,6 +59,7 @@ interface FacilityDrawerProps {
   cloudSaves: CloudSaveMeta[];
   saveLabel: string;
   soundOn: boolean;
+  pauseOnMenu: boolean;
   onChangeTab: (tab: FacilityTab) => void;
   onClose: () => void;
   onAssignProject: (empId: string, projectId: string | null) => void;
@@ -77,6 +80,7 @@ interface FacilityDrawerProps {
   onSetSpeed: (s: number) => void;
   onToggleNightFF: () => void;
   onToggleSound: () => void;
+  onTogglePauseOnMenu: () => void;
   onManualSaveLocal: () => void;
   onAuthChange: (user: AuthUser | null) => Promise<void>;
   onSaveToCloud: (slotId: string) => Promise<void>;
@@ -92,8 +96,21 @@ const AWARD_ICON: Record<string, PxIconName> = {
   best_art: "art",
   best_agi: "brain",
   best_safety: "shield",
+  best_speed: "speed",
+  best_value: "money",
   best_oss: "bolt",
 };
+
+type RankSortKey = "overall" | "coding" | "art" | "agi" | "safety" | "speed" | "value";
+const RANK_SORT_TABS: { key: RankSortKey; label: string }[] = [
+  { key: "overall", label: "综合榜" },
+  { key: "coding", label: "编程" },
+  { key: "art", label: "艺术" },
+  { key: "agi", label: "AGI" },
+  { key: "safety", label: "安全" },
+  { key: "speed", label: "速度" },
+  { key: "value", label: "性价比" },
+];
 
 export function FacilityDrawer({
   tab,
@@ -103,6 +120,7 @@ export function FacilityDrawer({
   cloudSaves,
   saveLabel,
   soundOn,
+  pauseOnMenu,
   onChangeTab,
   onClose,
   onAssignProject,
@@ -123,6 +141,7 @@ export function FacilityDrawer({
   onSetSpeed,
   onToggleNightFF,
   onToggleSound,
+  onTogglePauseOnMenu,
   onManualSaveLocal,
   onAuthChange,
   onSaveToCloud,
@@ -135,8 +154,11 @@ export function FacilityDrawer({
   const [pwd, setPwd] = useState("");
   const [authErr, setAuthErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const turnstileRef = useRef<TurnstileWidgetHandle | null>(null);
 
   const [showSchedule, setShowSchedule] = useState(false);
+  const [rankSort, setRankSort] = useState<RankSortKey>("overall");
   const [startH, setStartH] = useState(state.schedule.startHour);
   const [endH, setEndH] = useState(state.schedule.endHour);
   const [weekends, setWeekends] = useState(state.schedule.workWeekends);
@@ -156,15 +178,21 @@ export function FacilityDrawer({
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!turnstileToken) {
+      setAuthErr("请先完成人机验证");
+      return;
+    }
     setAuthErr(null);
     setBusy(true);
     try {
-      const res = await api.login(uname.trim(), pwd);
+      const res = await api.login(uname.trim(), pwd, turnstileToken);
       await onAuthChange(res.user);
       setPwd("");
     } catch (err) {
       setAuthErr(err instanceof Error ? err.message : "登录失败");
     } finally {
+      turnstileRef.current?.reset();
+      setTurnstileToken(null);
       setBusy(false);
     }
   };
@@ -763,13 +791,15 @@ export function FacilityDrawer({
                           </button>
                         </div>
                       </div>
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 text-[11px] bg-[#f4ebd0] p-1.5 border border-[#1e1b2e]/30">
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 text-[11px] bg-[#f4ebd0] p-1.5 border border-[#1e1b2e]/30">
                         <span>综合 {m.metrics.overall}</span>
                         <span>编程 {m.metrics.coding}</span>
                         <span>艺术 {m.metrics.art}</span>
                         <span>AGI {m.metrics.agi}</span>
                         <span>安全 {m.metrics.safety}</span>
-                        <span>占用 {m.servingTflops}TF/{m.storageTB}TB</span>
+                        <span>速度 {m.metrics.speed}</span>
+                        <span>性价比 {m.metrics.value}</span>
+                        <span>{m.servingTflops}TF/{m.storageTB}TB</span>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5b5570]">
                         <span>A端 {fmtMoney(m.revenue.a)} · B端 {fmtMoney(m.revenue.b)} · C端 {fmtMoney(m.revenue.c)}</span>
@@ -801,73 +831,158 @@ export function FacilityDrawer({
           {/* 6. GLOBAL ANNUAL RANKING & AWARDS */}
           {tab === "ranking" && (
             <div className="space-y-4">
-              <div className="border-2 border-[#1e1b2e] bg-[#141222] text-white p-3 text-xs flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-amber-300 font-black text-sm flex items-center gap-1.5">
-                    <PxIcon name="trophy" size={15} />
-                    <span>全球 AI 模型年度排名</span>
-                  </div>
-                  <div className="text-slate-300 mt-0.5">每年 1 月 1 日评定上一年度全球发布模型（首年不参与）。</div>
-                </div>
-                <span className="px-2 py-1 bg-indigo-600 font-bold tabular-nums">当前第 {currentCal.year} 年 {currentCal.month} 月</span>
-              </div>
+              {(() => {
+                const theme = getAnnualTheme(currentCal.year);
+                const playerThisYear = state.releasedModels
+                  .filter((m) => calendarOf(m.releasedAtMinute).year === currentCal.year)
+                  .map((m) => ({
+                    name: m.name,
+                    studio: state.companyName,
+                    isPlayer: true,
+                    overall: m.metrics.overall,
+                    coding: m.metrics.coding,
+                    art: m.metrics.art,
+                    agi: m.metrics.agi,
+                    safety: m.metrics.safety,
+                    speed: m.metrics.speed,
+                    value: m.metrics.value,
+                    highlight: undefined as string | undefined,
+                  }));
+                const npcLatestByStudio = new Map<string, (typeof state.npcModels)[number]>();
+                for (const m of state.npcModels ?? []) {
+                  if (m.releasedYear !== currentCal.year) continue;
+                  const prev = npcLatestByStudio.get(m.studio);
+                  if (!prev || m[rankSort] > prev[rankSort]) {
+                    npcLatestByStudio.set(m.studio, m);
+                  }
+                }
+                const npcThisYear = Array.from(npcLatestByStudio.values()).map((m) => ({
+                  name: m.name,
+                  studio: m.studio,
+                  isPlayer: false,
+                  overall: m.overall,
+                  coding: m.coding,
+                  art: m.art,
+                  agi: m.agi,
+                  safety: m.safety,
+                  speed: m.speed,
+                  value: m.value,
+                  highlight: m.highlight,
+                }));
+                const previewList = [...playerThisYear, ...npcThisYear]
+                  .sort((a, b) => b[rankSort] - a[rankSort])
+                  .slice(0, 12);
+                const latestNpcFeed = [...(state.npcModels ?? [])]
+                  .sort((a, b) => b.releasedAtDay - a.releasedAtDay)
+                  .slice(0, 6);
 
-              <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-2 text-xs tabular-nums">
-                <div className="font-black text-sm flex items-center gap-1.5">
-                  <PxIcon name="chart" size={14} />
-                  <span>第 {currentCal.year} 年全球实力预测榜</span>
-                </div>
-                {(() => {
-                  const playerThisYear = state.releasedModels
-                    .filter((m) => calendarOf(m.releasedAtMinute).year === currentCal.year)
-                    .map((m) => ({
-                      name: m.name,
-                      studio: state.companyName,
-                      isPlayer: true,
-                      overall: m.metrics.overall,
-                      coding: m.metrics.coding,
-                      art: m.metrics.art,
-                      agi: m.metrics.agi,
-                      safety: m.metrics.safety,
-                      efficiency: m.metrics.efficiency,
-                    }));
-                  const previewList = [...playerThisYear, ...generateAnnualRivals(currentCal.year + 1)]
-                    .sort((a, b) => b.overall - a.overall)
-                    .slice(0, 10);
-                  return (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b-2 border-[#1e1b2e] text-[11px] text-[#5b5570]">
-                            <th className="py-1 pr-2">#</th>
-                            <th className="py-1 pr-2">模型</th>
-                            <th className="py-1 pr-2">机构</th>
-                            <th className="py-1 pr-2">综合</th>
-                            <th className="py-1 pr-2">编程</th>
-                            <th className="py-1 pr-2">艺术</th>
-                            <th className="py-1 pr-2">AGI</th>
-                            <th className="py-1">安全</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {previewList.map((r, i) => (
-                            <tr key={`${r.studio}-${r.name}-${i}`} className={`border-b border-slate-200 ${r.isPlayer ? "bg-amber-100 font-black" : ""}`}>
-                              <td className="py-1 pr-2">{i + 1}</td>
-                              <td className="py-1 pr-2">{r.name}</td>
-                              <td className="py-1 pr-2 text-[#5b5570]">{r.studio}</td>
-                              <td className="py-1 pr-2 text-indigo-800 font-bold">{r.overall}</td>
-                              <td className="py-1 pr-2">{r.coding}</td>
-                              <td className="py-1 pr-2">{r.art}</td>
-                              <td className="py-1 pr-2">{r.agi}</td>
-                              <td className="py-1">{r.safety}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                return (
+                  <>
+                    <div className="border-2 border-[#1e1b2e] bg-[#141222] text-white p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-amber-300 font-black text-sm flex items-center gap-1.5">
+                          <PxIcon name="trophy" size={15} />
+                          <span>全球 AI 模型年度排名</span>
+                        </div>
+                        <div className="text-slate-300 mt-0.5">
+                          年度主题：<b className="text-cyan-300">{theme.title}</b> — {theme.desc}
+                        </div>
+                      </div>
+                      <span className="px-2 py-1 bg-indigo-600 font-bold tabular-nums">
+                        第 {currentCal.year} 年 {currentCal.month} 月
+                      </span>
                     </div>
-                  );
-                })()}
-              </div>
+
+                    <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-2.5 text-xs tabular-nums">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-black text-sm flex items-center gap-1.5">
+                          <PxIcon name="chart" size={14} />
+                          <span>第 {currentCal.year} 年全球实时竞争榜</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {RANK_SORT_TABS.map((rt) => (
+                            <button
+                              key={rt.key}
+                              type="button"
+                              onClick={() => setRankSort(rt.key)}
+                              className={`px-btn px-2 py-0.5 text-[11px] ${
+                                rankSort === rt.key ? "bg-amber-400" : "bg-slate-50"
+                              }`}
+                            >
+                              {rt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b-2 border-[#1e1b2e] text-[11px] text-[#5b5570]">
+                              <th className="py-1 pr-2">#</th>
+                              <th className="py-1 pr-2">模型</th>
+                              <th className="py-1 pr-2">机构</th>
+                              <th className="py-1 pr-2">综合</th>
+                              <th className="py-1 pr-2">编程</th>
+                              <th className="py-1 pr-2">艺术</th>
+                              <th className="py-1 pr-2">AGI</th>
+                              <th className="py-1 pr-2">安全</th>
+                              <th className="py-1 pr-2">速度</th>
+                              <th className="py-1">性价比</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {previewList.map((r, i) => (
+                              <tr key={`${r.studio}-${r.name}-${i}`} className={`border-b border-slate-200 ${r.isPlayer ? "bg-amber-100 font-black" : ""}`}>
+                                <td className="py-1 pr-2">{i + 1}</td>
+                                <td className="py-1 pr-2 whitespace-nowrap">
+                                  <span>{r.name}</span>
+                                  {r.highlight && (
+                                    <span className="ml-1 px-1 py-0.5 text-[9px] bg-indigo-100 text-indigo-800 border border-indigo-400 font-bold">
+                                      {r.highlight}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1 pr-2 text-[#5b5570] whitespace-nowrap">{r.studio}</td>
+                                <td className="py-1 pr-2 text-indigo-800 font-bold">{r.overall}</td>
+                                <td className="py-1 pr-2">{r.coding}</td>
+                                <td className="py-1 pr-2">{r.art}</td>
+                                <td className="py-1 pr-2">{r.agi}</td>
+                                <td className="py-1 pr-2">{r.safety}</td>
+                                <td className="py-1 pr-2 text-sky-700 font-bold">{r.speed}</td>
+                                <td className="py-1 text-emerald-700 font-bold">{r.value}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="border-2 border-[#1e1b2e] bg-[#f4ebd0] p-3 space-y-2 text-xs tabular-nums">
+                      <div className="font-black text-sm flex items-center gap-1.5">
+                        <PxIcon name="news" size={14} />
+                        <span>最新竞品迭代快讯</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {latestNpcFeed.map((m) => (
+                          <div key={m.id} className="border border-[#1e1b2e] bg-white px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-black truncate">
+                                {m.name} <span className="text-[11px] font-normal text-[#5b5570]">({m.studio})</span>
+                              </div>
+                              <div className="text-[11px] text-[#5b5570]">
+                                第{m.releasedAtDay}天 · 速度 {m.speed} · 性价比 {m.value}
+                              </div>
+                            </div>
+                            <span className="px-1.5 py-0.5 bg-indigo-100 border border-[#1e1b2e] font-black shrink-0">
+                              {m.overall}分
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
 
               <div className="space-y-2.5">
                 <div className="font-black text-sm flex items-center gap-1.5">
@@ -917,7 +1032,12 @@ export function FacilityDrawer({
               <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs text-[#5b5570]">公司规模</div>
+                    <div className="text-xs text-[#5b5570] flex items-center gap-2">
+                      <span>公司规模</span>
+                      <span className="px-1.5 py-0.5 bg-slate-100 border border-[#1e1b2e] text-[10px] font-black text-[#1e1b2e]">
+                        {DIFFICULTY_INFO[state.difficulty ?? "normal"].label}难度
+                      </span>
+                    </div>
                     <div className="text-lg font-black">Lv.{state.level} {LEVELS.find((l) => l.level === state.level)?.name}</div>
                   </div>
                   {nextLv ? (
@@ -968,7 +1088,13 @@ export function FacilityDrawer({
                   </div>
                   {nextFund ? (
                     <div className="text-[#5b5570] mt-0.5">
-                      下一轮：<b>{nextFund.name}</b>（需要声望 {nextFund.repReq} · 融资 <b>{fmtMoney(nextFund.amount)}</b>）
+                      下一轮：<b>{nextFund.name}</b>（需要声望 {nextFund.repReq} · 融资{" "}
+                      <b>
+                        {fmtMoney(
+                          Math.round((nextFund.amount * DIFFICULTY_INFO[state.difficulty ?? "normal"].fundingMult) / 10_000) * 10_000,
+                        )}
+                      </b>
+                      ）
                     </div>
                   ) : (
                     <div className="text-emerald-700 font-bold">已完成全部融资轮次</div>
@@ -981,7 +1107,11 @@ export function FacilityDrawer({
                     onClick={onAcceptFunding}
                     className="px-btn px-3 py-1.5 bg-emerald-400"
                   >
-                    签署 {nextFund.name} (+{fmtMoney(nextFund.amount)})
+                    签署 {nextFund.name} (+
+                    {fmtMoney(
+                      Math.round((nextFund.amount * DIFFICULTY_INFO[state.difficulty ?? "normal"].fundingMult) / 10_000) * 10_000,
+                    )}
+                    )
                   </button>
                 )}
               </div>
@@ -1074,6 +1204,15 @@ export function FacilityDrawer({
                     <PxIcon name={soundOn ? "soundOn" : "soundOff"} size={13} />
                     <span>音效：{soundOn ? "开" : "关"}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={onTogglePauseOnMenu}
+                    className={`px-btn px-3 py-1.5 flex items-center gap-1.5 ${pauseOnMenu ? "bg-amber-300" : "bg-slate-200"}`}
+                    title="打开一级/二级菜单或立项弹窗时自动暂停时间"
+                  >
+                    <PxIcon name={pauseOnMenu ? "pause" : "play"} size={13} />
+                    <span>菜单暂停：{pauseOnMenu ? "开" : "关"}</span>
+                  </button>
                 </div>
               </div>
 
@@ -1114,6 +1253,15 @@ export function FacilityDrawer({
                     <form onSubmit={handleAuth} className="space-y-1.5">
                       <input value={uname} onChange={(e) => setUname(e.target.value)} placeholder="邮箱账号" className="w-full border-2 border-[#1e1b2e] px-2 py-1" required />
                       <input type="password" value={pwd} onChange={(e) => setPwd(e.target.value)} placeholder="密码" className="w-full border-2 border-[#1e1b2e] px-2 py-1" required />
+                      <TurnstileWidget
+                        ref={turnstileRef}
+                        action="login"
+                        theme="light"
+                        onTokenChange={setTurnstileToken}
+                        onError={(msg) => {
+                          if (msg) setAuthErr(msg);
+                        }}
+                      />
                       {authErr && <div className="text-red-700 font-bold">{authErr}</div>}
                       <button disabled={busy} type="submit" className="px-btn px-4 py-1.5 bg-sky-500 text-white">
                         {busy ? "登录中..." : "邮箱密码登录绑定云存档"}

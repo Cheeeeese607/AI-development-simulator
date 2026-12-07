@@ -11,7 +11,8 @@ const LIVE_STAT_DEFS: { key: keyof ProjectLiveStats; label: string; color: strin
   { key: "knowledge", label: "知识", color: "#10b981" },
   { key: "usability", label: "易用", color: "#f59e0b" },
   { key: "safety", label: "安全", color: "#06b6d4" },
-  { key: "efficiency", label: "效率", color: "#64748b" },
+  { key: "speed", label: "速度", color: "#0ea5e9" },
+  { key: "value", label: "性价比", color: "#64748b" },
 ];
 
 function MiniLossChart({ points }: { points: LossPoint[] }) {

@@ -1,5 +1,6 @@
 import {
   DATASET_OFFERS,
+  DIFFICULTY_INFO,
   FUNDING,
   LEVELS,
   MARKET_NEWS_DOWN,
@@ -9,8 +10,11 @@ import {
   SPEECH,
   XP_PER_LEVEL,
   activeSynergies,
+  createInitialRivalEcosystem,
   generateAnnualRivals,
   generateEmployee,
+  generateNpcModelRelease,
+  getAnnualTheme,
   getBlueprint,
   getHardware,
   mergeEffects,
@@ -47,6 +51,7 @@ import {
   type AnnualRankingEntry,
   type Architecture,
   type AwardResult,
+  type Difficulty,
   type Employee,
   type GameState,
   type Project,
@@ -108,10 +113,11 @@ function makeCandidatePool(s: GameState, count = 6): Employee[] {
   return list;
 }
 
-export function createInitialState(companyName = "星火智算 AI"): GameState {
+export function createInitialState(companyName = "星火智算 AI", difficulty: Difficulty = "normal"): GameState {
   const rngSeed = 20261207;
   const rng = mulberry32(rngSeed);
   const startMin = 8 * 60 + 50; // Day 1 08:50
+  const diffCfg = DIFFICULTY_INFO[difficulty];
 
   const e1 = generateEmployee(rng, "emp1", "algorithm", 1, startMin);
   e1.traits = ["theory", "paperfan"];
@@ -130,13 +136,15 @@ export function createInitialState(companyName = "星火智算 AI"): GameState {
 
   const initOffer = DATASET_OFFERS[0];
   const initHw = getHardware("o_4090");
+  const eco = createInitialRivalEcosystem(rng, difficulty, 1);
 
   const state: GameState = {
     version: SAVE_VERSION,
+    difficulty,
     companyName: companyName.trim() || "星火智算 AI",
     level: 1,
     techRoute: null,
-    funds: 250_000,
+    funds: diffCfg.startFunds,
     reputation: 5,
     techCommunityRep: 2,
     userRep: 5,
@@ -180,6 +188,8 @@ export function createInitialState(companyName = "星火智算 AI"): GameState {
     },
     projects: [],
     releasedModels: [],
+    rivalStudios: eco.rivalStudios,
+    npcModels: eco.npcModels,
     candidates: [],
     candidatesRefreshDay: 1,
     pendingEvent: null,
@@ -190,7 +200,7 @@ export function createInitialState(companyName = "星火智算 AI"): GameState {
         minute: startMin,
         type: "milestone",
         title: "公司成立！",
-        detail: `${companyName.trim() || "星火智算 AI"} 在车库里插上了第一台服务器电源。`,
+        detail: `${companyName.trim() || "星火智算 AI"}（${diffCfg.label}模式 · 启动资金 ${fmtMoney(diffCfg.startFunds)}）在车库里插上了第一台服务器电源。`,
         highlight: true,
       },
     ],
@@ -406,7 +416,8 @@ function stepProjects(s: GameState, hour: number, weekday: number): void {
         const avgEnergy = team.length ? team.reduce((a, b) => a + b.energy, 0) / team.length : 70;
         const fatigueRisk = avgEnergy < 35 ? 0.08 : 0;
         const routeDis = route?.mods.disaster ?? 0;
-        const disProb = clamp((0.12 + fatigueRisk) * (1 - syn.disasterReduction) * (1 + routeDis), 0.02, 0.35);
+        const incMult = DIFFICULTY_INFO[s.difficulty ?? "normal"].incidentMult;
+        const disProb = clamp((0.12 + fatigueRisk) * (1 - syn.disasterReduction) * (1 + routeDis) * incMult, 0.02, 0.4);
         const r = rnd(s);
         if (r < disProb) {
           const kind = rnd(s);
@@ -441,9 +452,10 @@ function stepProjects(s: GameState, hour: number, weekday: number): void {
       knowledge: 0,
       usability: 0,
       safety: 0,
-      efficiency: 0,
+      speed: 0,
+      value: 0,
     };
-    const keys: (keyof ProjectLiveStats)[] = ["coding", "art", "agi", "knowledge", "usability", "safety", "efficiency"];
+    const keys: (keyof ProjectLiveStats)[] = ["coding", "art", "agi", "knowledge", "usability", "safety", "speed", "value"];
     const nextStats: ProjectLiveStats = { ...prevStats };
     let bestKey: keyof ProjectLiveStats | null = null;
     let bestDiff = 0;
@@ -467,6 +479,7 @@ function stepProjects(s: GameState, hour: number, weekday: number): void {
 
 function evaluateAnnualAwards(s: GameState, ceremonyYear: number): AnnualAwardsRecord {
   const targetYear = ceremonyYear - 1;
+  const theme = getAnnualTheme(targetYear);
   const playerEntries: AnnualRankingEntry[] = s.releasedModels
     .filter((m) => calendarOf(m.releasedAtMinute).year === targetYear)
     .map((m) => ({
@@ -479,11 +492,45 @@ function evaluateAnnualAwards(s: GameState, ceremonyYear: number): AnnualAwardsR
       art: m.metrics.art,
       agi: m.metrics.agi,
       safety: m.metrics.safety,
-      efficiency: m.metrics.efficiency,
+      speed: m.metrics.speed,
+      value: m.metrics.value,
       strategy: m.releaseStrategy,
     }));
 
-  const rivals = generateAnnualRivals(ceremonyYear);
+  const yearNpcModels = (s.npcModels ?? []).filter((m) => m.releasedYear === targetYear);
+  // Keep each rival studio's strongest model of the year for annual awards so multi-release studios don't flood Top 3
+  const bestByStudio = new Map<string, AnnualRankingEntry>();
+  for (const m of yearNpcModels) {
+    const entry: AnnualRankingEntry = {
+      name: m.name,
+      studio: m.studio,
+      isPlayer: false,
+      overall: m.overall,
+      coding: m.coding,
+      art: m.art,
+      agi: m.agi,
+      safety: m.safety,
+      speed: m.speed,
+      value: m.value,
+      strategy: m.strategy,
+    };
+    const prev = bestByStudio.get(m.studio);
+    if (!prev || entry.overall > prev.overall) {
+      bestByStudio.set(m.studio, entry);
+    }
+  }
+  const rivals: AnnualRankingEntry[] = Array.from(bestByStudio.values());
+
+  // Top up missing studios only if legacy save lacked full year coverage
+  if (new Set(rivals.map((r) => r.studio)).size < 6) {
+    const existingStudios = new Set(rivals.map((r) => r.studio));
+    for (const fallback of generateAnnualRivals(ceremonyYear)) {
+      if (!existingStudios.has(fallback.studio)) {
+        rivals.push(fallback);
+      }
+    }
+  }
+
   const all: AnnualRankingEntry[] = [...playerEntries, ...rivals];
   const topRanking = [...all].sort((a, b) => b.overall - a.overall).slice(0, 10);
 
@@ -560,10 +607,33 @@ function evaluateAnnualAwards(s: GameState, ceremonyYear: number): AnnualAwardsR
       nomLimit: 3,
     },
     {
+      id: "best_speed",
+      title: "极速推理之星",
+      icon: "speed",
+      score: (e) => e.speed,
+      winCash: 50000,
+      nomCash: 8000,
+      winRep: 16,
+      nomRep: 4,
+      nomLimit: 3,
+    },
+    {
+      id: "best_value",
+      title: "极致性价比奖",
+      icon: "money",
+      score: (e) => e.value,
+      winCash: 55000,
+      nomCash: 9000,
+      winRep: 18,
+      nomRep: 4,
+      nomLimit: 3,
+    },
+    {
       id: "best_oss",
-      title: "开源与效率先锋",
+      title: "开源生态先锋",
       icon: "bolt",
-      score: (e) => e.efficiency + (e.strategy === "open" || e.strategy === "academic" ? 12 : 0),
+      score: (e) =>
+        Math.round(0.5 * e.overall + 0.5 * e.value) + (e.strategy === "open" || e.strategy === "academic" ? 12 : 0),
       winCash: 50000,
       nomCash: 8000,
       winRep: 12,
@@ -637,7 +707,7 @@ function evaluateAnnualAwards(s: GameState, ceremonyYear: number): AnnualAwardsR
           ? `获得 ${nomCount} 项年度提名！奖金 ${fmtMoney(totalCash)}，声望 +${totalRep}，明年继续冲击桂冠！`
           : `第 ${targetYear} 年参赛模型暂未进入奖项前茅，继续提升算力与数据吧！`;
 
-  return { year: ceremonyYear, topRanking, awards, totalCash, totalRep, summary };
+  return { year: ceremonyYear, themeTitle: theme.title, topRanking, awards, totalCash, totalRep, summary };
 }
 
 function stepMidnight(s: GameState): void {
@@ -789,6 +859,49 @@ function stepMidnight(s: GameState): void {
     s.compute.marketNews = pickOne(s, newsPool);
   }
 
+  // 5.5 Dynamic NPC Rival Model Iteration
+  const difficulty = s.difficulty ?? "normal";
+  if (!Array.isArray(s.rivalStudios) || s.rivalStudios.length === 0) {
+    const eco = createInitialRivalEcosystem(mulberry32(s.rngSeed ^ 0x51f23a), difficulty, day);
+    s.rivalStudios = eco.rivalStudios;
+    s.npcModels = eco.npcModels;
+  }
+  const playerBestOverall = s.releasedModels.reduce((mx, m) => Math.max(mx, m.metrics.overall), 0);
+  let topNpcScore = s.npcModels.reduce((mx, m) => Math.max(mx, m.overall), 0);
+  for (const studio of s.rivalStudios) {
+    while (day >= studio.nextReleaseDay) {
+      const releaseDay = studio.nextReleaseDay;
+      const releaseCal = calendarOf((releaseDay - 1) * 1440);
+      const res = generateNpcModelRelease(
+        studio,
+        releaseDay,
+        releaseCal.year,
+        difficulty,
+        playerBestOverall,
+        () => rnd(s),
+      );
+      s.npcModels.push(res.model);
+      studio.iteration += 1;
+      studio.lastOverall = res.model.overall;
+      studio.nextReleaseDay = releaseDay + res.nextIntervalDays;
+      const beatLeader = res.model.overall > topNpcScore;
+      if (beatLeader) topNpcScore = res.model.overall;
+      addLog(
+        s,
+        "business",
+        `竞品发布：${res.model.name} (${res.model.overall}分)`,
+        `${res.model.studio} 推出新一代模型（速度 ${res.model.speed} · 性价比 ${res.model.value}${res.model.highlight ? ` · ${res.model.highlight}` : ""}）`,
+        res.isBreakthrough || beatLeader,
+      );
+      if (res.isBreakthrough || beatLeader) {
+        toast(s, `行业快讯：${res.model.studio} 发布 ${res.model.name} (${res.model.overall}分)`, "info");
+      }
+    }
+  }
+  if (s.npcModels.length > 48) {
+    s.npcModels = s.npcModels.filter((m) => m.releasedYear >= cal.year - 1).slice(-48);
+  }
+
   // 6. Jan 1 Global AI Model Annual Ranking & Awards (Year >= 2)
   if (cal.month === 1 && cal.dayOfMonth === 1 && cal.year >= 2 && s.lastAwardYear < cal.year) {
     s.lastAwardYear = cal.year;
@@ -891,7 +1004,7 @@ export function startProject(
   const alloc = clamp(opts.allocatedTflops, 20, freeTflops(s) || 20);
   const team = opts.employeeIds.map((id) => getEmployee(s, id)).filter((e): e is Employee => !!e);
   const datasets = s.datasets.filter((d) => opts.datasetIds.includes(d.id));
-  const budget = estimateProjectBudget(bp, team, datasets, alloc);
+  const budget = estimateProjectBudget(bp, team, datasets, alloc, s.difficulty ?? "normal");
 
   if (s.funds < budget.total) {
     toast(s, `预算不足，需 ${fmtMoney(budget.total)}`, "bad");
@@ -939,7 +1052,7 @@ export function startProject(
     overfit: 0,
     cfSum: 0,
     cfN: 0,
-    liveStats: { coding: 0, art: 0, agi: 0, knowledge: 0, usability: 0, safety: 0, efficiency: 0 },
+    liveStats: { coding: 0, art: 0, agi: 0, knowledge: 0, usability: 0, safety: 0, speed: 0, value: 0 },
     seed: Math.floor(rnd(s) * 0x7fffffff),
   };
 
@@ -1245,7 +1358,8 @@ export function rentCloud(state: GameState, hwId: string): GameState {
     toast(s, `需公司 Lv.${hw.unlockLevel} 解锁此云算力`, "bad");
     return s;
   }
-  const rate = Math.round(hw.price * (0.5 + 0.5 * s.compute.marketPriceMultiplier));
+  const diffCostMult = DIFFICULTY_INFO[s.difficulty ?? "normal"].costMult;
+  const rate = Math.round(hw.price * (0.5 + 0.5 * s.compute.marketPriceMultiplier) * diffCostMult);
   s.compute.cloudRentals.push({
     id: newId(s, "cld"),
     hwId: hw.id,
@@ -1372,10 +1486,11 @@ export function acceptFunding(state: GameState): GameState {
     toast(s, `融资需要声望 ${round.repReq}`, "bad");
     return s;
   }
-  s.funds += round.amount;
+  const scaledAmount = Math.round((round.amount * DIFFICULTY_INFO[s.difficulty ?? "normal"].fundingMult) / 10_000) * 10_000;
+  s.funds += scaledAmount;
   s.fundingRound += 1;
-  addLog(s, "business", `完成 ${round.name} 融资`, `获得 ${fmtMoney(round.amount)} 投资！`, true);
-  toast(s, `恭喜完成 ${round.name}，到账 ${fmtMoney(round.amount)}`, "good");
+  addLog(s, "business", `完成 ${round.name} 融资`, `获得 ${fmtMoney(scaledAmount)} 投资！`, true);
+  toast(s, `恭喜完成 ${round.name}，到账 ${fmtMoney(scaledAmount)}`, "good");
   return s;
 }
 

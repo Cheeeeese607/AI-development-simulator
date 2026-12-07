@@ -9,6 +9,7 @@ import {
 } from "./auth";
 import { handleGoogleCallback, isGoogleConfigured, startGoogleAuth } from "./google";
 import { MAX_BODY_BYTES, deleteSave, getSave, isValidSlot, listSaves, upsertSave, validatePayload } from "./saves";
+import { verifyTurnstileToken } from "./turnstile";
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -63,7 +64,25 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   if (path === "/api/auth/login" && method === "POST") {
-    const body = (await readJson(request)) as { username?: unknown; password?: unknown };
+    const rawBody = await readJson(request, 8192);
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as {
+      username?: unknown;
+      password?: unknown;
+      "cf-turnstile-response"?: unknown;
+    };
+    const clientIp =
+      request.headers.get("CF-Connecting-IP") ??
+      request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
+      null;
+    const verification = await verifyTurnstileToken({
+      token: body["cf-turnstile-response"],
+      expectedAction: "login",
+      remoteIp: clientIp,
+      env,
+    });
+    if (!verification.ok) {
+      return json({ error: "人机验证失败，请重试" }, 403);
+    }
     const username = typeof body.username === "string" ? body.username.trim() : "";
     const password = typeof body.password === "string" ? body.password : "";
     if (!username || !password) return json({ error: "请输入邮箱账号和密码" }, 400);

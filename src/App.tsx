@@ -47,7 +47,7 @@ import {
 } from "./game/engine";
 import { buildSavePayload, saveGuestLocal, summarizeState, validateAndMigrateSave } from "./game/save";
 import { sound } from "./game/sound";
-import type { Architecture, GameState, ReleaseStrategy, TechRoute } from "./game/types";
+import type { Architecture, Difficulty, GameState, ReleaseStrategy, TechRoute } from "./game/types";
 import { getProject } from "./game/util";
 
 const PREFS_KEY = "ai_dev_story_prefs_v1";
@@ -55,15 +55,16 @@ const PREFS_KEY = "ai_dev_story_prefs_v1";
 function loadPrefs(): GamePrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { soundOn: true, defaultSpeed: 1, nightFastForward: true };
+    if (!raw) return { soundOn: true, defaultSpeed: 1, nightFastForward: true, pauseOnMenu: true };
     const p = JSON.parse(raw) as Partial<GamePrefs>;
     return {
       soundOn: typeof p.soundOn === "boolean" ? p.soundOn : true,
       defaultSpeed: typeof p.defaultSpeed === "number" ? p.defaultSpeed : 1,
       nightFastForward: typeof p.nightFastForward === "boolean" ? p.nightFastForward : true,
+      pauseOnMenu: typeof p.pauseOnMenu === "boolean" ? p.pauseOnMenu : true,
     };
   } catch {
-    return { soundOn: true, defaultSpeed: 1, nightFastForward: true };
+    return { soundOn: true, defaultSpeed: 1, nightFastForward: true, pauseOnMenu: true };
   }
 }
 
@@ -99,10 +100,14 @@ export function App() {
   const userRef = useRef(user);
   const slotRef = useRef(activeCloudSlot);
   const toastSeenAtRef = useRef<Map<string, number>>(new Map());
+  const menuPausedRef = useRef(false);
+
+  const menuPaused = prefs.pauseOnMenu && (menuOpen || facilityTab !== null || showNewProject);
 
   gameRef.current = game;
   userRef.current = user;
   slotRef.current = activeCloudSlot;
+  menuPausedRef.current = menuPaused;
 
   useEffect(() => {
     sound.enabled = prefs.soundOn;
@@ -215,7 +220,7 @@ export function App() {
       last = now;
 
       const cur = gameRef.current;
-      if (!cur || cur.speed <= 0 || cur.pendingEvent || cur.pendingReport || cur.pendingAwards || benchmarkProjId) {
+      if (!cur || cur.speed <= 0 || menuPausedRef.current || cur.pendingEvent || cur.pendingReport || cur.pendingAwards || benchmarkProjId) {
         return;
       }
 
@@ -276,9 +281,9 @@ export function App() {
     return () => window.clearInterval(t);
   }, [Boolean(game)]);
 
-  const startNewGame = (companyName: string, mode: "guest" | "cloud", cloudSlot = "slot-1") => {
+  const startNewGame = (companyName: string, mode: "guest" | "cloud", difficulty: Difficulty = "normal", cloudSlot = "slot-1") => {
     sound.click();
-    const fresh = createInitialState(companyName);
+    const fresh = createInitialState(companyName, difficulty);
     fresh.speed = prefs.defaultSpeed;
     fresh.nightFastForward = prefs.nightFastForward;
     setGame(fresh);
@@ -337,6 +342,7 @@ export function App() {
       {/* Compact Single-Row Top Bar */}
       <TopHud
         state={game}
+        menuPaused={menuPaused}
         onOpenFacility={(tab) => {
           sound.click();
           setMenuOpen(false);
@@ -638,6 +644,7 @@ export function App() {
           cloudSaves={cloudSaves}
           saveLabel={saveLabel}
           soundOn={prefs.soundOn}
+          pauseOnMenu={prefs.pauseOnMenu}
           onChangeTab={(t) => {
             sound.click();
             setFacilityTab(t);
@@ -721,6 +728,10 @@ export function App() {
             const next = !prefs.soundOn;
             updatePrefs({ soundOn: next });
             if (next) sound.click();
+          }}
+          onTogglePauseOnMenu={() => {
+            sound.click();
+            updatePrefs({ pauseOnMenu: !prefs.pauseOnMenu });
           }}
           onManualSaveLocal={() => {
             sound.click();

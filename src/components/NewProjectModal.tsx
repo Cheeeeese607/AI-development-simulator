@@ -65,7 +65,7 @@ export function NewProjectModal({ state, onLaunch, onClose }: NewProjectModalPro
   const syns = activeSynergies(selectedTeam);
   const selectedDs = state.datasets.filter((d) => dsIds.includes(d.id));
   const dsEval = dataScoreOf(selectedDs, bp.focus, bp.minTflops);
-  const budget = estimateProjectBudget(bp, selectedTeam, selectedDs, alloc);
+  const budget = estimateProjectBudget(bp, selectedTeam, selectedDs, alloc, state.difficulty ?? "normal");
 
   const locked = bp.unlockLevel > state.level;
   const cantAfford = state.funds < budget.total;

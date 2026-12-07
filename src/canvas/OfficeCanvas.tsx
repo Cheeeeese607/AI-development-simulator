@@ -11,7 +11,8 @@ const STAT_META: { key: keyof ProjectLiveStats; label: string; color: string }[]
   { key: "knowledge", label: "知识", color: "#34d399" },
   { key: "usability", label: "易用", color: "#fbbf24" },
   { key: "safety", label: "安全", color: "#22d3ee" },
-  { key: "efficiency", label: "效率", color: "#cbd5e1" },
+  { key: "speed", label: "速度", color: "#38bdf8" },
+  { key: "value", label: "性价比", color: "#cbd5e1" },
 ];
 
 interface StatPopup {

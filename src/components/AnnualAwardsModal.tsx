@@ -13,6 +13,8 @@ const AWARD_ICON: Record<string, PxIconName> = {
   best_art: "art",
   best_agi: "brain",
   best_safety: "shield",
+  best_speed: "speed",
+  best_value: "money",
   best_oss: "bolt",
 };
 
@@ -22,7 +24,9 @@ export function AnnualAwardsModal({ record, onClose }: AnnualAwardsModalProps) {
       <div className="px-box bg-[#fdf6e3] w-full max-w-3xl max-h-[92dvh] overflow-y-auto p-3 sm:p-4 space-y-3">
         <div className="bg-[#1e1b2e] text-[#fde047] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 border-2 border-[#1e1b2e]">
           <div>
-            <div className="text-[11px] tracking-wider text-amber-200">1月1日 · 全球 AI 模型年度大赏</div>
+            <div className="text-[11px] tracking-wider text-amber-200">
+              1月1日 · 全球 AI 模型年度大赏{record.themeTitle ? ` · 年度主题：${record.themeTitle}` : ""}
+            </div>
             <h2 className="text-base sm:text-lg font-black">第 {record.year - 1} 年度全球模型评选结果</h2>
           </div>
           {record.totalCash > 0 || record.totalRep > 0 ? (
@@ -103,7 +107,9 @@ export function AnnualAwardsModal({ record, onClose }: AnnualAwardsModalProps) {
                   <th className="py-1 pr-2">编程</th>
                   <th className="py-1 pr-2">艺术</th>
                   <th className="py-1 pr-2">AGI</th>
-                  <th className="py-1">安全</th>
+                  <th className="py-1 pr-2">安全</th>
+                  <th className="py-1 pr-2">速度</th>
+                  <th className="py-1">性价比</th>
                 </tr>
               </thead>
               <tbody>
@@ -119,7 +125,9 @@ export function AnnualAwardsModal({ record, onClose }: AnnualAwardsModalProps) {
                     <td className="py-1 pr-2">{row.coding}</td>
                     <td className="py-1 pr-2">{row.art}</td>
                     <td className="py-1 pr-2">{row.agi}</td>
-                    <td className="py-1">{row.safety}</td>
+                    <td className="py-1 pr-2">{row.safety}</td>
+                    <td className="py-1 pr-2 text-sky-700">{row.speed}</td>
+                    <td className="py-1 text-emerald-700">{row.value}</td>
                   </tr>
                 ))}
               </tbody>

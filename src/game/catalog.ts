@@ -1,4 +1,20 @@
-import type { AnnualRankingEntry, Architecture, Dataset, Employee, Faction, Focus, Role, Stats, Track, TechRoute } from "./types";
+import type {
+  AnnualRankingEntry,
+  Architecture,
+  Dataset,
+  Difficulty,
+  Employee,
+  Faction,
+  Focus,
+  NpcModel,
+  ReleaseStrategy,
+  RivalStudioState,
+  Role,
+  Stats,
+  TechRoute,
+  Track,
+} from "./types";
+import { clamp, computeOverallScore } from "./util";
 
 // ---------------------------------------------------------------- RNG
 export function mulberry32(seed: number): () => number {
@@ -368,7 +384,349 @@ export const SCHEDULE_PRESETS: { id: string; label: string; start: number; end: 
   { id: "chill", label: "躺平", start: 11, end: 16, weekends: false, desc: "只上5小时" },
 ];
 
+// ---------------------------------------------------------------- Difficulty & Annual Themes
+export interface DifficultyConfig {
+  id: Difficulty;
+  label: string;
+  startFunds: number;
+  revenueMult: number;
+  costMult: number;
+  fundingMult: number;
+  rivalScale: number;
+  rivalCadenceMult: number;
+  incidentMult: number;
+  desc: string;
+}
+
+export const DIFFICULTY_INFO: Record<Difficulty, DifficultyConfig> = {
+  easy: {
+    id: "easy",
+    label: "简单",
+    startFunds: 300_000,
+    revenueMult: 1.05,
+    costMult: 0.9,
+    fundingMult: 1.0,
+    rivalScale: 0.92,
+    rivalCadenceMult: 1.15,
+    incidentMult: 0.8,
+    desc: "初始资金 $300K，对手迭代较缓，适合轻松经营",
+  },
+  normal: {
+    id: "normal",
+    label: "普通",
+    startFunds: 150_000,
+    revenueMult: 0.85,
+    costMult: 1.0,
+    fundingMult: 0.8,
+    rivalScale: 1.0,
+    rivalCadenceMult: 1.0,
+    incidentMult: 1.0,
+    desc: "初始资金 $150K，标准市场竞争与模型迭代节奏",
+  },
+  hard: {
+    id: "hard",
+    label: "困难",
+    startFunds: 100_000,
+    revenueMult: 0.72,
+    costMult: 1.15,
+    fundingMult: 0.6,
+    rivalScale: 1.08,
+    rivalCadenceMult: 0.84,
+    incidentMult: 1.25,
+    desc: "初始资金 $100K，成本压力更大，竞品迭代激进",
+  },
+};
+
+export const DIFFICULTY_LIST: DifficultyConfig[] = [
+  DIFFICULTY_INFO.easy,
+  DIFFICULTY_INFO.normal,
+  DIFFICULTY_INFO.hard,
+];
+
+export interface AnnualThemeDef {
+  title: string;
+  desc: string;
+  boosts: Partial<Record<"coding" | "art" | "agi" | "safety" | "speed" | "value", number>>;
+}
+
+export const ANNUAL_THEMES: AnnualThemeDef[] = [
+  {
+    title: "大模型军备竞赛",
+    desc: "基座参数与推理能力全面跃升，综合榜竞争白热化",
+    boosts: { agi: 3, coding: 2 },
+  },
+  {
+    title: "极速推理与价格战",
+    desc: "低延迟与高性价比成为主流，推理速度与性价比赛道全面爆发",
+    boosts: { speed: 5, value: 5 },
+  },
+  {
+    title: "多模态与 Agent 爆发",
+    desc: "视觉创作、代码智能体与工具调用成为年度关键词",
+    boosts: { art: 4, coding: 4 },
+  },
+  {
+    title: "可信安全与 AGI 冲刺",
+    desc: "安全对齐与深层推理齐头并进，监管与顶尖实验室同台竞逐",
+    boosts: { safety: 4, agi: 4 },
+  },
+];
+
+export function getAnnualTheme(year: number): AnnualThemeDef {
+  const idx = Math.max(0, year - 1) % ANNUAL_THEMES.length;
+  return ANNUAL_THEMES[idx];
+}
+
 // ---------------------------------------------------------------- Rivals
+interface RivalStudioDef {
+  id: string;
+  studio: string;
+  strategy: ReleaseStrategy;
+  cadenceDays: number;
+  baseOffset: number;
+  breakthroughRate: number;
+  weights: {
+    coding: number;
+    art: number;
+    agi: number;
+    knowledge: number;
+    usability: number;
+    safety: number;
+    speed: number;
+    value: number;
+  };
+  names: string[];
+}
+
+export const RIVAL_STUDIOS: RivalStudioDef[] = [
+  {
+    id: "openminds",
+    studio: "OpenMinds",
+    strategy: "closed",
+    cadenceDays: 58,
+    baseOffset: 5,
+    breakthroughRate: 0.22,
+    weights: { coding: 1.03, art: 0.88, agi: 1.08, knowledge: 1.05, usability: 1.02, safety: 0.96, speed: 0.9, value: 0.86 },
+    names: ["GPT-4o", "o3-Mini", "GPT-4.5", "o3-Pro", "GPT-5", "GPT-5 Turbo", "o4-Max", "GPT-5.5", "o5-Core"],
+  },
+  {
+    id: "anthropoid",
+    studio: "Anthropoid",
+    strategy: "closed",
+    cadenceDays: 62,
+    baseOffset: 4,
+    breakthroughRate: 0.18,
+    weights: { coding: 1.09, art: 0.82, agi: 1.04, knowledge: 1.02, usability: 1.04, safety: 1.08, speed: 0.92, value: 0.88 },
+    names: ["Claudia 3.5 Sonnet", "Claudia 3.7", "Claudia 4 Sonnet", "Claudia 4 Opus", "Claudia 4.5", "Claudia 5 Haiku", "Claudia 5 Opus", "Claudia 5.5"],
+  },
+  {
+    id: "gogol",
+    studio: "Gogol Deep",
+    strategy: "closed",
+    cadenceDays: 54,
+    baseOffset: 3,
+    breakthroughRate: 0.17,
+    weights: { coding: 0.98, art: 1.05, agi: 1.0, knowledge: 1.06, usability: 1.0, safety: 0.98, speed: 1.07, value: 0.96 },
+    names: ["Gemina 2.0 Flash", "Gemina 2.5 Pro", "Gemina 3 Ultra", "Gemina 3.5 Flash", "Gemina 4 Pro", "Gemina 4 Neon", "Gemina 4.5", "Gemina 5 Ultra"],
+  },
+  {
+    id: "deepseekr",
+    studio: "DeepSeekr Lab",
+    strategy: "open",
+    cadenceDays: 56,
+    baseOffset: 3,
+    breakthroughRate: 0.22,
+    weights: { coding: 1.07, art: 0.68, agi: 1.06, knowledge: 1.01, usability: 0.94, safety: 0.91, speed: 1.02, value: 1.14 },
+    names: ["DeepSeekr-V3", "DeepSeekr-R1", "DeepSeekr-R2", "DeepSeekr-V4", "DeepSeekr-Coder X", "DeepSeekr-R3", "DeepSeekr-V5", "DeepSeekr-AGI"],
+  },
+  {
+    id: "qwenstar",
+    studio: "QwenStar Lab",
+    strategy: "open",
+    cadenceDays: 58,
+    baseOffset: 2,
+    breakthroughRate: 0.16,
+    weights: { coding: 1.05, art: 0.86, agi: 0.99, knowledge: 1.02, usability: 0.98, safety: 0.94, speed: 1.06, value: 1.11 },
+    names: ["QwenStar-2.5 Max", "QwenStar-Coder32B", "QwenStar-3 Omni", "QwenStar-3.5", "QwenStar-4 Max", "QwenStar-4 Turbo", "QwenStar-5", "QwenStar-5 Pro"],
+  },
+  {
+    id: "metawind",
+    studio: "MetaWind AI",
+    strategy: "open",
+    cadenceDays: 66,
+    baseOffset: 1,
+    breakthroughRate: 0.14,
+    weights: { coding: 0.96, art: 0.84, agi: 0.95, knowledge: 0.99, usability: 0.95, safety: 0.9, speed: 1.04, value: 1.1 },
+    names: ["Lamma-3.3 70B", "Lamma-4 Scout", "Lamma-4 Maverick", "Lamma-4 Behemoth", "Lamma-5 405B", "Lamma-5 Turbo", "Lamma-6 Open"],
+  },
+  {
+    id: "midpixel",
+    studio: "MidPixel",
+    strategy: "closed",
+    cadenceDays: 74,
+    baseOffset: -1,
+    breakthroughRate: 0.15,
+    weights: { coding: 0.56, art: 1.18, agi: 0.72, knowledge: 0.78, usability: 1.08, safety: 0.94, speed: 0.95, value: 0.92 },
+    names: ["MidPixel v6.5", "MidPixel Video-1", "MidPixel v7", "MidPixel OmniArt", "MidPixel v8", "MidPixel Director", "MidPixel v9"],
+  },
+  {
+    id: "groqflash",
+    studio: "FlashLPU AI",
+    strategy: "closed",
+    cadenceDays: 64,
+    baseOffset: 0,
+    breakthroughRate: 0.16,
+    weights: { coding: 0.94, art: 0.72, agi: 0.89, knowledge: 0.93, usability: 1.02, safety: 0.92, speed: 1.2, value: 1.12 },
+    names: ["FlashLPU-8B", "FlashLPU-70B", "FlashLPU-2.0", "FlashLPU-Sonic", "FlashLPU-3.0", "FlashLPU-Hyper", "FlashLPU-4.0"],
+  },
+  {
+    id: "xnova",
+    studio: "xNova Labs",
+    strategy: "closed",
+    cadenceDays: 60,
+    baseOffset: 2,
+    breakthroughRate: 0.25,
+    weights: { coding: 1.01, art: 0.92, agi: 1.05, knowledge: 1.02, usability: 0.97, safety: 0.85, speed: 0.98, value: 0.95 },
+    names: ["GrokNova-2", "GrokNova-3", "GrokNova-3 Mini", "GrokNova-4", "GrokNova-4 Heavy", "GrokNova-5", "GrokNova-5 Ultra"],
+  },
+];
+
+function rivalModelName(def: RivalStudioDef, iteration: number): string {
+  if (iteration < def.names.length) return def.names[iteration];
+  const extra = iteration - def.names.length + 1;
+  return `${def.names[def.names.length - 1]} Mk.${extra + 1}`;
+}
+
+function buildNpcMetrics(
+  def: RivalStudioDef,
+  tierLevel: number,
+  year: number,
+  rng: () => number,
+): Omit<NpcModel, "id" | "name" | "studio" | "releasedAtDay" | "releasedYear" | "strategy" | "highlight"> {
+  const theme = getAnnualTheme(year);
+  const jitter = () => (rng() - 0.5) * 5;
+  const calc = (w: number, themeBoost = 0) => {
+    const specOffset = (w - 1) * 42;
+    return clamp(Math.round(tierLevel + specOffset + themeBoost + jitter()), 25, 99);
+  };
+
+  const coding = calc(def.weights.coding, theme.boosts.coding ?? 0);
+  const art = calc(def.weights.art, theme.boosts.art ?? 0);
+  const agi = calc(def.weights.agi, theme.boosts.agi ?? 0);
+  const knowledge = calc(def.weights.knowledge, 0);
+  const usability = calc(def.weights.usability, 0);
+  const safety = calc(def.weights.safety, theme.boosts.safety ?? 0);
+  const speed = calc(def.weights.speed, theme.boosts.speed ?? 0);
+  const value = calc(def.weights.value, theme.boosts.value ?? 0);
+  const overall = computeOverallScore({ coding, art, agi, knowledge, usability, safety, speed, value });
+  return { coding, art, agi, knowledge, usability, safety, speed, value, overall };
+}
+
+export function createInitialRivalEcosystem(
+  rng: () => number,
+  difficulty: Difficulty,
+  startDay = 1,
+): { rivalStudios: RivalStudioState[]; npcModels: NpcModel[] } {
+  const cfg = DIFFICULTY_INFO[difficulty];
+  const scaleDiff = difficulty === "easy" ? -4 : difficulty === "hard" ? 4.5 : 0;
+  const rivalStudios: RivalStudioState[] = [];
+  const npcModels: NpcModel[] = [];
+
+  RIVAL_STUDIOS.forEach((def, idx) => {
+    const firstInterval = Math.round((16 + ((idx * 11) % 40)) * cfg.rivalCadenceMult);
+    const seedBaseline = idx < 6;
+    let lastOverall = 55;
+
+    if (seedBaseline) {
+      const baseLevel = 61 + def.baseOffset + scaleDiff;
+      const metrics = buildNpcMetrics(def, baseLevel, 1, rng);
+      lastOverall = metrics.overall;
+      npcModels.push({
+        id: `npc_init_${def.id}`,
+        name: rivalModelName(def, 0),
+        studio: def.studio,
+        releasedAtDay: startDay,
+        releasedYear: 1,
+        strategy: def.strategy,
+        ...metrics,
+      });
+    }
+
+    rivalStudios.push({
+      id: def.id,
+      studio: def.studio,
+      iteration: seedBaseline ? 1 : 0,
+      nextReleaseDay: startDay + firstInterval,
+      lastOverall,
+    });
+  });
+
+  return { rivalStudios, npcModels };
+}
+
+export function generateNpcModelRelease(
+  studioState: RivalStudioState,
+  day: number,
+  year: number,
+  difficulty: Difficulty,
+  playerBestOverall: number,
+  rng: () => number,
+): { model: NpcModel; nextIntervalDays: number; isBreakthrough: boolean } {
+  const def = RIVAL_STUDIOS.find((r) => r.id === studioState.id) ?? RIVAL_STUDIOS[0];
+  const cfg = DIFFICULTY_INFO[difficulty];
+  const scaleDiff = difficulty === "easy" ? -4 : difficulty === "hard" ? 4.5 : 0;
+
+  // Dynamic industry frontier grows briskly over time
+  const frontierBase = 63 + Math.min(31, Math.pow(Math.max(1, day) / 360, 0.82) * 16.5) + scaleDiff;
+  // Adaptive catch-up prevents player from coasting far ahead without competition
+  const catchUp = playerBestOverall > frontierBase + 2 ? Math.min(10, (playerBestOverall - frontierBase) * 0.52) : 0;
+  const isBreakthrough = rng() < def.breakthroughRate;
+  const breakthroughBonus = isBreakthrough ? 3.5 + rng() * 2.8 : 0;
+
+  const targetLevel = Math.max(
+    studioState.lastOverall + 0.5,
+    frontierBase + catchUp + def.baseOffset + breakthroughBonus,
+  );
+  const metrics = buildNpcMetrics(def, targetLevel, year, rng);
+
+  let highlight: string | undefined;
+  if (isBreakthrough) highlight = "技术突破";
+  else if (metrics.speed >= 86 && metrics.speed >= metrics.value) highlight = "极速推理";
+  else if (metrics.value >= 86) highlight = "性价比黑马";
+
+  const model: NpcModel = {
+    id: `npc_${def.id}_d${day}_i${studioState.iteration}`,
+    name: rivalModelName(def, studioState.iteration),
+    studio: def.studio,
+    releasedAtDay: day,
+    releasedYear: year,
+    strategy: def.strategy,
+    ...metrics,
+    highlight,
+  };
+
+  const playerAheadAccel = playerBestOverall > frontierBase + 4 ? 0.85 : 1;
+  const nextIntervalDays = Math.max(
+    24,
+    Math.round(def.cadenceDays * cfg.rivalCadenceMult * playerAheadAccel * (0.85 + rng() * 0.3)),
+  );
+
+  return { model, nextIntervalDays, isBreakthrough };
+}
+
+export function topActiveNpcModels(npcModels: NpcModel[], limit = 6): NpcModel[] {
+  const latestByStudio = new Map<string, NpcModel>();
+  for (const m of npcModels) {
+    const prev = latestByStudio.get(m.studio);
+    if (!prev || m.releasedAtDay > prev.releasedAtDay || (m.releasedAtDay === prev.releasedAtDay && m.overall > prev.overall)) {
+      latestByStudio.set(m.studio, m);
+    }
+  }
+  return Array.from(latestByStudio.values())
+    .sort((a, b) => b.overall - a.overall)
+    .slice(0, limit);
+}
+
 export const RIVALS: { name: string; base: number; growth: number }[] = [
   { name: "Mistrial", base: 28, growth: 0.1 },
   { name: "Lamma(Meta风)", base: 34, growth: 0.11 },
@@ -383,18 +741,16 @@ export function rivalScores(day: number): { name: string; score: number }[] {
 }
 
 export function generateAnnualRivals(ceremonyYear: number): AnnualRankingEntry[] {
-  // ceremonyYear=2 evaluates Year 1 releases: NPC scores are strong (~71-80 overall, specialists up to ~85)
-  // so typical Year-1 players earn Nominations while high-skill players can still win #1.
   const yearIndex = Math.max(0, ceremonyYear - 2);
   const bump = Math.min(14, yearIndex * 3.5);
   const season = ceremonyYear - 1;
   const templates = [
-    { name: `OpenMinds GPT-Y${season}`, studio: "OpenMinds", overall: 80, coding: 79, art: 66, agi: 83, safety: 76, efficiency: 72, strategy: "closed" as const },
-    { name: `Claudia-${season}.5 Opus`, studio: "Anthropoid", overall: 79, coding: 82, art: 62, agi: 80, safety: 85, efficiency: 74, strategy: "closed" as const },
-    { name: `Gemina-${season} Ultra`, studio: "Gogol Deep", overall: 77, coding: 75, art: 81, agi: 76, safety: 75, efficiency: 75, strategy: "closed" as const },
-    { name: `DeepSeekr-R${season}`, studio: "DeepSeekr Lab", overall: 76, coding: 81, art: 50, agi: 79, safety: 70, efficiency: 84, strategy: "open" as const },
-    { name: `MidPixel Diffusion v${season}`, studio: "MidPixel", overall: 74, coding: 40, art: 84, agi: 55, safety: 72, efficiency: 76, strategy: "closed" as const },
-    { name: `Lamma-${season * 7 + 70}B`, studio: "MetaWind AI", overall: 72, coding: 70, art: 58, agi: 69, safety: 68, efficiency: 81, strategy: "open" as const },
+    { name: `OpenMinds GPT-Y${season}`, studio: "OpenMinds", overall: 80, coding: 79, art: 66, agi: 83, safety: 76, speed: 70, value: 68, strategy: "closed" as const },
+    { name: `Claudia-${season}.5 Opus`, studio: "Anthropoid", overall: 79, coding: 82, art: 62, agi: 80, safety: 85, speed: 72, value: 70, strategy: "closed" as const },
+    { name: `Gemina-${season} Ultra`, studio: "Gogol Deep", overall: 77, coding: 75, art: 81, agi: 76, safety: 75, speed: 80, value: 74, strategy: "closed" as const },
+    { name: `DeepSeekr-R${season}`, studio: "DeepSeekr Lab", overall: 76, coding: 81, art: 50, agi: 79, safety: 70, speed: 78, value: 88, strategy: "open" as const },
+    { name: `MidPixel Diffusion v${season}`, studio: "MidPixel", overall: 74, coding: 40, art: 84, agi: 55, safety: 72, speed: 74, value: 76, strategy: "closed" as const },
+    { name: `Lamma-${season * 7 + 70}B`, studio: "MetaWind AI", overall: 72, coding: 70, art: 58, agi: 69, safety: 68, speed: 78, value: 84, strategy: "open" as const },
   ];
   return templates.map((t) => ({
     name: t.name,
@@ -405,7 +761,8 @@ export function generateAnnualRivals(ceremonyYear: number): AnnualRankingEntry[]
     art: Math.min(97, Math.round(t.art + bump)),
     agi: Math.min(97, Math.round(t.agi + bump)),
     safety: Math.min(97, Math.round(t.safety + bump)),
-    efficiency: Math.min(97, Math.round(t.efficiency + bump * 0.8)),
+    speed: Math.min(97, Math.round(t.speed + bump * 0.8)),
+    value: Math.min(97, Math.round(t.value + bump * 0.8)),
     strategy: t.strategy,
   }));
 }

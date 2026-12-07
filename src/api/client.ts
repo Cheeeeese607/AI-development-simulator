@@ -34,8 +34,11 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   providers: () => req<{ googleEnabled: boolean; registrationOpen: boolean }>("/api/auth/providers"),
   me: () => req<{ user: AuthUser | null }>("/api/auth/me"),
-  login: (username: string, password: string) =>
-    req<{ user: AuthUser }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  login: (username: string, password: string, turnstileToken: string) =>
+    req<{ user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password, "cf-turnstile-response": turnstileToken }),
+    }),
   logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   listSaves: () => req<{ saves: CloudSaveMeta[] }>("/api/saves"),
   getSave: (slotId: string) => req<{ save: CloudSaveFull }>(`/api/saves/${slotId}`),

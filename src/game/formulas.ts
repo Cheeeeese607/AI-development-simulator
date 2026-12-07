@@ -1,6 +1,30 @@
-import { ARCH_INFO, FOCUS_LABEL, ROUTES, getBlueprint, mergeEffects, activeSynergies, rivalScores, type Blueprint } from "./catalog";
-import type { Architecture, BenchmarkResult, Dataset, Employee, Focus, GameState, Project, ProjectLiveStats, Revenue, ReleaseStrategy, Tier, Track } from "./types";
-import { clamp, dayOf, projectTeam } from "./util";
+import {
+  ARCH_INFO,
+  DIFFICULTY_INFO,
+  FOCUS_LABEL,
+  ROUTES,
+  activeSynergies,
+  getBlueprint,
+  mergeEffects,
+  topActiveNpcModels,
+  type Blueprint,
+} from "./catalog";
+import type {
+  Architecture,
+  BenchmarkResult,
+  Dataset,
+  Difficulty,
+  Employee,
+  Focus,
+  GameState,
+  Project,
+  ProjectLiveStats,
+  ReleaseStrategy,
+  Revenue,
+  Tier,
+  Track,
+} from "./types";
+import { clamp, computeOverallScore, projectTeam } from "./util";
 
 // ------------------------------------------------------------------ work-hours curve
 export const DRAIN_BASE = 0.1; // energy per working minute
@@ -183,13 +207,13 @@ export function sampleFor(focus: Focus, progress: number, seed: number): string 
 }
 
 // ------------------------------------------------------------------ benchmark
-const ARCH_MULT: Record<Architecture, { coding: number; art: number; agi: number; knowledge: number; usability: number; eff: number }> = {
-  transformer: { coding: 1.0, art: 0.35, agi: 0.85, knowledge: 1.0, usability: 0.95, eff: 0 },
-  moe: { coding: 1.0, art: 0.35, agi: 0.9, knowledge: 1.05, usability: 0.9, eff: 10 },
-  diffusion: { coding: 0.15, art: 1.1, agi: 0.4, knowledge: 0.5, usability: 0.9, eff: 0 },
-  multimodal: { coding: 0.8, art: 0.95, agi: 0.9, knowledge: 0.95, usability: 1.0, eff: -4 },
-  agent: { coding: 1.05, art: 0.3, agi: 1.0, knowledge: 0.9, usability: 1.0, eff: -2 },
-  embodied: { coding: 0.7, art: 0.6, agi: 1.1, knowledge: 0.85, usability: 0.9, eff: -6 },
+const ARCH_MULT: Record<Architecture, { coding: number; art: number; agi: number; knowledge: number; usability: number; speed: number; value: number }> = {
+  transformer: { coding: 1.0, art: 0.35, agi: 0.85, knowledge: 1.0, usability: 0.95, speed: 2, value: 2 },
+  moe: { coding: 1.0, art: 0.35, agi: 0.9, knowledge: 1.05, usability: 0.9, speed: 12, value: 10 },
+  diffusion: { coding: 0.15, art: 1.1, agi: 0.4, knowledge: 0.5, usability: 0.9, speed: -6, value: 0 },
+  multimodal: { coding: 0.8, art: 0.95, agi: 0.9, knowledge: 0.95, usability: 1.0, speed: -5, value: -4 },
+  agent: { coding: 1.05, art: 0.3, agi: 1.0, knowledge: 0.9, usability: 1.0, speed: -4, value: -2 },
+  embodied: { coding: 0.7, art: 0.6, agi: 1.1, knowledge: 0.85, usability: 0.9, speed: -8, value: -6 },
 };
 
 export function tierOf(overall: number): Tier {
@@ -237,15 +261,34 @@ export function estimateProjectStats(state: GameState, p: Project): ProjectLiveS
   const am = ARCH_MULT[p.architecture];
   const fb = (f: Focus, v: number) => (p.focus === f ? v : 0);
 
-  return {
-    coding: clamp(base * am.coding + fb("coding", 10) + fb("enterprise", 3) + (p.architecture === "agent" ? 6 : 0), 3, 100),
-    art: clamp(base * am.art + fb("art", 12) + syn.artBonus + 0.1 * avg.creativity, 3, 100),
-    agi: clamp(base * am.agi + fb("agi", 10) + 0.1 * avg.algorithm, 3, 100),
-    knowledge: clamp(base * am.knowledge + fb("general", 6) + fb("enterprise", 4), 3, 100),
-    usability: clamp(base * am.usability + 0.12 * avg.product + syn.usabilityBonus + fb("enterprise", 4) + fb("general", 3), 3, 100),
-    safety: clamp(0.35 * base + 0.35 * avg.safety + p.safetyAccum + syn.safetyBonus + (route?.mods.safety ?? 0) + fb("safety", 18) + 12, 3, 100),
-    efficiency: clamp(78 - bp.minTflops / 75 + am.eff + 0.15 * avg.engineering, 3, 100),
-  };
+  const coding = clamp(base * am.coding + fb("coding", 10) + fb("enterprise", 3) + (p.architecture === "agent" ? 6 : 0), 3, 100);
+  const art = clamp(base * am.art + fb("art", 12) + syn.artBonus + 0.1 * avg.creativity, 3, 100);
+  const agi = clamp(base * am.agi + fb("agi", 10) + 0.1 * avg.algorithm, 3, 100);
+  const knowledge = clamp(base * am.knowledge + fb("general", 6) + fb("enterprise", 4), 3, 100);
+  const usability = clamp(base * am.usability + 0.12 * avg.product + syn.usabilityBonus + fb("enterprise", 4) + fb("general", 3), 3, 100);
+  const safety = clamp(0.35 * base + 0.35 * avg.safety + p.safetyAccum + syn.safetyBonus + (route?.mods.safety ?? 0) + fb("safety", 18) + 12, 3, 100);
+
+  const sizePenalty = Math.min(28, Math.pow(bp.minTflops / 120, 0.72) * 3.8);
+  const focusSpeed = p.focus === "agi" ? -6 : p.focus === "coding" || p.focus === "enterprise" ? 4 : 0;
+  const computeSpeedBonus = cfAvg > 1 ? (cfAvg - 1) * 12 : 0;
+  const speed = clamp(
+    46 - sizePenalty + am.speed + 0.42 * avg.engineering + focusSpeed + computeSpeedBonus + p.qualityAccum * 0.35,
+    8,
+    98,
+  );
+
+  const coreCap = 0.24 * coding + 0.14 * art + 0.22 * agi + 0.18 * knowledge + 0.12 * usability + 0.1 * safety;
+  const peakCap = Math.max(coding, art, agi, knowledge);
+  const effectiveCap = 0.7 * coreCap + 0.3 * peakCap;
+  const costBonus =
+    14 -
+    Math.min(24, Math.log2(Math.max(80, bp.minTflops) / 80) * 3.6) +
+    am.value +
+    0.18 * avg.engineering +
+    (p.dataScore - 60) * 0.12;
+  const value = clamp(effectiveCap * 0.85 + costBonus, 8, 98);
+
+  return { coding, art, agi, knowledge, usability, safety, speed, value };
 }
 
 export function computeBenchmark(state: GameState, p: Project, noise: () => number): BenchmarkResult {
@@ -257,18 +300,25 @@ export function computeBenchmark(state: GameState, p: Project, noise: () => numb
   const knowledge = clamp(est.knowledge + n(), 3, 100);
   const usability = clamp(est.usability + n(), 3, 100);
   const safety = clamp(est.safety + n() * 0.6, 3, 100);
-  const efficiency = clamp(est.efficiency + n() * 0.6, 3, 100);
+  const speed = clamp(est.speed + n() * 0.6, 3, 100);
+  const value = clamp(est.value + n() * 0.6, 3, 100);
   const hallucination = clamp(58 - 0.33 * p.dataScore - 0.18 * knowledge - 0.08 * safety + (noise() - 0.5) * 8, 2, 60);
-  const weighted = 0.2 * coding + 0.1 * art + 0.2 * agi + 0.2 * knowledge + 0.1 * usability + 0.1 * safety + 0.1 * efficiency;
-  const metrics = [coding, art, agi, knowledge, usability, safety, efficiency].sort((a, b) => b - a);
-  const top2 = (metrics[0] + metrics[1]) / 2;
-  let overall = 0.55 * weighted + 0.45 * top2;
-  overall = clamp(overall, 5, 100);
-  const day = dayOf(state.totalMinutes);
-  const rivalBeat = rivalScores(day).filter((r) => overall > r.score).length;
+  const overall = computeOverallScore({ coding, art, agi, knowledge, usability, safety, speed, value });
+  const rivals = topActiveNpcModels(state.npcModels ?? [], 6);
+  const rivalBeat = rivals.filter((r) => overall > r.overall).length;
   return {
-    coding: Math.round(coding), art: Math.round(art), agi: Math.round(agi), knowledge: Math.round(knowledge), usability: Math.round(usability),
-    safety: Math.round(safety), efficiency: Math.round(efficiency), overall: Math.round(overall), tier: tierOf(overall), rivalBeat, hallucination: Math.round(hallucination),
+    coding: Math.round(coding),
+    art: Math.round(art),
+    agi: Math.round(agi),
+    knowledge: Math.round(knowledge),
+    usability: Math.round(usability),
+    safety: Math.round(safety),
+    speed: Math.round(speed),
+    value: Math.round(value),
+    overall,
+    tier: tierOf(overall),
+    rivalBeat,
+    hallucination: Math.round(hallucination),
   };
 }
 
@@ -288,11 +338,13 @@ export function estimateProjectBudget(
   employees: Employee[],
   datasets: Dataset[],
   allocatedTflops: number,
+  difficulty: Difficulty = "normal",
 ): { baseCost: number; staffCost: number; dataCost: number; computeCost: number; total: number } {
-  const baseCost = bp.cost;
-  const staffCost = employees.reduce((sum, e) => sum + Math.round(e.salaryMonthly * 0.12), 0);
-  const dataCost = Math.round(datasets.reduce((sum, d) => sum + 400 + d.sizeTB * 350, 0));
-  const computeCost = Math.max(0, allocatedTflops - bp.minTflops) * 4;
+  const mult = DIFFICULTY_INFO[difficulty].costMult;
+  const baseCost = Math.round(bp.cost * mult);
+  const staffCost = Math.round(employees.reduce((sum, e) => sum + Math.round(e.salaryMonthly * 0.12), 0) * mult);
+  const dataCost = Math.round(datasets.reduce((sum, d) => sum + 400 + d.sizeTB * 350, 0) * mult);
+  const computeCost = Math.round(Math.max(0, allocatedTflops - bp.minTflops) * 4 * mult);
   const total = Math.round((baseCost + staffCost + dataCost + computeCost) / 100) * 100;
   return { baseCost, staffCost, dataCost, computeCost, total };
 }
@@ -316,14 +368,15 @@ export function modelFreshness(daysOut: number, lifeDays: number): number {
 export function computeRevenue(state: GameState, m: { metrics: BenchmarkResult; track: Track; techScore: number; userScore: number; hallucinationRate: number; releaseStrategy: ReleaseStrategy }, teamSyn: { cRevenue: number }): Revenue {
   const mt = m.metrics;
   const route = ROUTES.find((r) => r.id === state.techRoute);
+  const diffCfg = DIFFICULTY_INFO[state.difficulty ?? "normal"];
   const factor = Math.exp(0.06 * (mt.overall - 50));
-  let total = TRACK_BASE[m.track] * factor;
+  let total = TRACK_BASE[m.track] * factor * diffCfg.revenueMult;
   total *= 1 + clamp(state.reputation / 2000, 0, 0.5);
   if (m.track === "side" && route) total *= 1 + route.mods.sideRevenue;
   const hype = clamp(state.userRep + 30, 0, 100);
   const wA = 0.45 * mt.agi + 0.35 * mt.safety + 0.2 * m.techScore;
-  const wB = 0.3 * mt.coding + 0.25 * mt.knowledge + 0.2 * mt.efficiency + 0.25 * clamp(100 - m.hallucinationRate * 1.5, 0, 100);
-  const wC = 0.3 * mt.art + 0.3 * mt.usability + 0.2 * m.userScore + 0.2 * hype;
+  const wB = 0.26 * mt.coding + 0.2 * mt.knowledge + 0.16 * mt.speed + 0.18 * mt.value + 0.2 * clamp(100 - m.hallucinationRate * 1.5, 0, 100);
+  const wC = 0.26 * mt.art + 0.24 * mt.usability + 0.16 * mt.speed + 0.14 * m.userScore + 0.2 * hype;
   const sizes = { a: 0.22, b: 0.45, c: 0.33 };
   const sa = sizes.a * Math.pow(wA / 60, 2);
   const sb = sizes.b * Math.pow(wB / 60, 2);
@@ -344,7 +397,7 @@ export function computeRevenue(state: GameState, m: { metrics: BenchmarkResult; 
 }
 
 export function techScoreOf(state: GameState, mt: BenchmarkResult, strategy: ReleaseStrategy, synTech: number): number {
-  let s = 0.35 * mt.overall + 0.25 * mt.agi + 0.15 * mt.knowledge + 0.1 * mt.efficiency + 0.15 * mt.safety;
+  let s = 0.32 * mt.overall + 0.22 * mt.agi + 0.14 * mt.knowledge + 0.08 * mt.speed + 0.1 * mt.value + 0.14 * mt.safety;
   if (strategy === "open" || strategy === "open_then_closed") s += 6;
   if (strategy === "academic") s += 8;
   if (strategy === "closed") s -= 3;
@@ -354,7 +407,7 @@ export function techScoreOf(state: GameState, mt: BenchmarkResult, strategy: Rel
 }
 
 export function userScoreOf(mt: BenchmarkResult, hallu: number, synUsab: number): number {
-  const s = 0.35 * mt.usability + 0.2 * mt.art + 0.15 * mt.knowledge + 0.3 * clamp(100 - hallu * 1.4, 0, 100) + synUsab * 0.3;
+  const s = 0.28 * mt.usability + 0.18 * mt.art + 0.12 * mt.knowledge + 0.16 * mt.speed + 0.26 * clamp(100 - hallu * 1.4, 0, 100) + synUsab * 0.3;
   return Math.round(clamp(s, 1, 100));
 }
 
@@ -372,6 +425,8 @@ export function generateHeadlines(name: string, mt: BenchmarkResult, strategy: R
   else h.push(pick([`${name} 发布即翻车，社交媒体一片「？？？」`, `${name}：史上最勇敢的发布`, `${name} 在评测中拿到了「请再努力一下」`], seed));
   if (hallu >= 30) h.push(pick([`${name} 一本正经胡说八道，律师差点被它害惨`, `${name} 编造了一篇不存在的论文，还很有礼貌`], seed + 1));
   else if (mt.safety >= 80) h.push(pick([`${name} 安全对齐表现突出，监管点赞`, `${name} 拒绝越狱 1000 次，红队：我们尽力了`], seed + 1));
+  else if (mt.speed >= 80) h.push(pick([`${name} 首字延迟低至毫秒级，开发者直呼丝滑`, `${name} 吞吐速度飙升，并发响应稳如泰山`], seed + 1));
+  else if (mt.value >= 82) h.push(pick([`${name} 的价格让同行睡不着觉，被称为「价格屠夫」`, `${name} 以极高性价比引爆企业级 API 迁移潮`], seed + 1));
   else h.push(pick([`${name} 的价格让同行睡不着觉`, `${name} 在开发者社区爆火`, `多家企业已开始测试 ${name}`], seed + 1));
   if (strategy === "open") h.push(pick([`开源社区炸锅：${name} 放出了权重`, `${name} 开源！GitHub 星标一夜破万`], seed + 2));
   else if (strategy === "academic") h.push(pick([`${name} 论文被顶会收录，评审：Strong Accept`, `${name} 论文：附录比正文长`], seed + 2));

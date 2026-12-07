@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ARCH_INFO, FOCUS_LABEL, MODEL_NAME_PARTS, getBlueprint, rivalScores } from "../game/catalog";
+import { ARCH_INFO, FOCUS_LABEL, MODEL_NAME_PARTS, getBlueprint, topActiveNpcModels } from "../game/catalog";
 import { freeTflops } from "../game/engine";
 import { STRATEGY_INFO, modelServingRequirements } from "../game/formulas";
 import { sound } from "../game/sound";
 import type { GameState, Project, ReleaseStrategy, Tier } from "../game/types";
-import { dayOf, freeStorageTB } from "../game/util";
+import { freeStorageTB } from "../game/util";
 import { PxIcon } from "./PixelIcons";
 
 interface BenchmarkModalProps {
@@ -23,7 +23,8 @@ const METRIC_META = [
   { key: "knowledge", label: "综合知识", sub: "MMLU-Pro", color: "#10b981" },
   { key: "usability", label: "交互易用性", sub: "MT-Bench", color: "#f59e0b" },
   { key: "safety", label: "安全与对齐", sub: "HarmBench", color: "#06b6d4" },
-  { key: "efficiency", label: "推理性价比", sub: "TPS / $", color: "#64748b" },
+  { key: "speed", label: "推理速度", sub: "Tokens/s", color: "#0ea5e9" },
+  { key: "value", label: "性价比", sub: "Score / $", color: "#64748b" },
 ] as const;
 
 function tierBadgeClass(t: Tier): string {
@@ -101,7 +102,7 @@ export function BenchmarkModal({
     setFinalName(`${p}${s}`);
   };
 
-  const rivals = rivalScores(dayOf(state.totalMinutes));
+  const rivals = topActiveNpcModels(state.npcModels ?? [], 6);
   const servingReq = modelServingRequirements(getBlueprint(project.blueprintId), strategy);
   const availTf = freeTflops(state);
   const availTb = freeStorageTB(state);
@@ -147,7 +148,7 @@ export function BenchmarkModal({
               <div className="flex items-center justify-between text-xs mb-1">
                 <span className="font-bold text-cyan-300 flex items-center gap-1.5">
                   <PxIcon name={stage === "rolling" ? "bolt" : "check"} size={13} />
-                  <span>{stage === "rolling" ? "正在实时跑分..." : "全部 7 项基准跑分完成"}</span>
+                  <span>{stage === "rolling" ? "正在实时跑分..." : "全部 8 项基准跑分完成"}</span>
                 </span>
                 {stage === "rolling" && (
                   <button type="button" onClick={skipAnimation} className="px-2 py-0.5 bg-white/15 text-xs border border-white/30">
@@ -198,11 +199,11 @@ export function BenchmarkModal({
                     </div>
                     <div className="grid grid-cols-2 gap-1 text-[11px] tabular-nums">
                       {rivals.map((r) => {
-                        const beat = result.overall > r.score;
+                        const beat = result.overall > r.overall;
                         return (
-                          <div key={r.name} className={`px-1.5 py-0.5 border ${beat ? "bg-emerald-50 border-emerald-500 text-emerald-900" : "bg-slate-50 border-slate-300 text-slate-600"}`}>
+                          <div key={r.id} className={`px-1.5 py-0.5 border ${beat ? "bg-emerald-50 border-emerald-500 text-emerald-900" : "bg-slate-50 border-slate-300 text-slate-600"}`}>
                             {beat ? "超越 " : "低于 "}
-                            {r.name} ({Math.round(r.score)})
+                            {r.name} ({r.overall})
                           </div>
                         );
                       })}

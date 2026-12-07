@@ -1,5 +1,5 @@
-import { HARDWARE } from "./catalog";
-import { SAVE_VERSION, type GameState } from "./types";
+import { HARDWARE, createInitialRivalEcosystem, generateNpcModelRelease, mulberry32 } from "./catalog";
+import { SAVE_VERSION, type Difficulty, type GameState, type NpcModel, type RivalStudioState } from "./types";
 import { calendarOf, dayOf } from "./util";
 
 export const GUEST_SAVE_KEY = "ai_dev_story_guest_v1";
@@ -12,6 +12,7 @@ export interface SaveSummary {
   reputation: number;
   modelsCount: number;
   staffCount: number;
+  difficulty?: Difficulty;
 }
 
 export interface SavePayload {
@@ -125,6 +126,108 @@ const MIGRATIONS: Record<number, (state: Record<string, unknown>) => Record<stri
       projects,
     };
   },
+  // v3 -> v4: split efficiency into speed + value, add difficulty + dynamic NPC rival ecosystem
+  3: (s) => {
+    const rawDiff = s.difficulty;
+    const difficulty: Difficulty = rawDiff === "easy" || rawDiff === "normal" || rawDiff === "hard" ? rawDiff : "normal";
+
+    const migrateMetrics = (m: Record<string, unknown> | undefined, fallbackVal = 60) => {
+      if (!m) return m;
+      const eff = typeof m.efficiency === "number" ? m.efficiency : fallbackVal;
+      const out: Record<string, unknown> = { ...m };
+      if (typeof out.speed !== "number") out.speed = eff;
+      if (typeof out.value !== "number") out.value = eff;
+      delete out.efficiency;
+      return out;
+    };
+
+    const rawProjects = Array.isArray(s.projects) ? s.projects : [];
+    const projects = rawProjects.map((item) => {
+      const p = (item ?? {}) as Record<string, unknown>;
+      const ls = (p.liveStats as Record<string, unknown> | undefined) ?? {
+        coding: 0,
+        art: 0,
+        agi: 0,
+        knowledge: 0,
+        usability: 0,
+        safety: 0,
+        speed: 0,
+        value: 0,
+      };
+      const lastGain = p.lastStatGain as { key?: string; amount: number; minute: number } | undefined;
+      return {
+        ...p,
+        liveStats: migrateMetrics(ls, 0),
+        lastStatGain:
+          lastGain && lastGain.key === "efficiency"
+            ? { ...lastGain, key: "value" }
+            : lastGain,
+        benchmarkResult: p.benchmarkResult
+          ? migrateMetrics(p.benchmarkResult as Record<string, unknown>, 60)
+          : undefined,
+      };
+    });
+
+    const rawModels = Array.isArray(s.releasedModels) ? s.releasedModels : [];
+    const releasedModels = rawModels.map((item) => {
+      const m = (item ?? {}) as Record<string, unknown>;
+      return {
+        ...m,
+        metrics: migrateMetrics(m.metrics as Record<string, unknown> | undefined, 60),
+      };
+    });
+
+    const migrateAwardRecord = (rec: unknown) => {
+      if (!rec || typeof rec !== "object") return rec;
+      const r = rec as Record<string, unknown>;
+      const top = Array.isArray(r.topRanking)
+        ? r.topRanking.map((row) => migrateMetrics(row as Record<string, unknown>, 60))
+        : [];
+      return { ...r, topRanking: top };
+    };
+
+    const awardHistory = Array.isArray(s.awardHistory) ? s.awardHistory.map(migrateAwardRecord) : [];
+    const pendingAwards = s.pendingAwards ? migrateAwardRecord(s.pendingAwards) : null;
+
+    let rivalStudios = Array.isArray(s.rivalStudios) ? (s.rivalStudios as RivalStudioState[]) : [];
+    let npcModels = Array.isArray(s.npcModels) ? (s.npcModels as NpcModel[]) : [];
+
+    if (rivalStudios.length === 0 || npcModels.length === 0) {
+      const totalMinutes = Number(s.totalMinutes ?? 530);
+      const currentDay = dayOf(totalMinutes);
+      const rng = mulberry32(Number(s.rngSeed ?? 987654321) ^ 0x4b1d2e3f);
+      const eco = createInitialRivalEcosystem(rng, difficulty, 1);
+      rivalStudios = eco.rivalStudios;
+      npcModels = eco.npcModels;
+      // Fast-forward NPC releases up to currentDay so legacy saves immediately reflect elapsed time
+      const playerBest = releasedModels.reduce((mx, m) => {
+        const met = m.metrics as Record<string, unknown> | undefined;
+        return Math.max(mx, Number(met?.overall ?? 0));
+      }, 0);
+      for (const studio of rivalStudios) {
+        while (studio.nextReleaseDay <= currentDay) {
+          const releaseDay = studio.nextReleaseDay;
+          const releaseYear = calendarOf((releaseDay - 1) * 1440).year;
+          const res = generateNpcModelRelease(studio, releaseDay, releaseYear, difficulty, playerBest, rng);
+          npcModels.push(res.model);
+          studio.iteration += 1;
+          studio.lastOverall = res.model.overall;
+          studio.nextReleaseDay = releaseDay + res.nextIntervalDays;
+        }
+      }
+    }
+
+    return {
+      ...s,
+      difficulty,
+      projects,
+      releasedModels,
+      awardHistory,
+      pendingAwards,
+      rivalStudios,
+      npcModels,
+    };
+  },
 };
 
 export function summarizeState(state: GameState): SaveSummary {
@@ -135,6 +238,7 @@ export function summarizeState(state: GameState): SaveSummary {
     reputation: Math.round(state.reputation),
     modelsCount: state.releasedModels.length,
     staffCount: state.employees.length,
+    difficulty: state.difficulty ?? "normal",
   };
 }
 

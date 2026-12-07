@@ -151,7 +151,85 @@ describe("Save System", () => {
       knowledge: 0,
       usability: 0,
       safety: 0,
-      efficiency: 0,
+      speed: 0,
+      value: 0,
     });
+    expect(migrated.difficulty).toBe("normal");
+    expect(migrated.rivalStudios.length).toBeGreaterThan(0);
+    expect(migrated.npcModels.length).toBeGreaterThan(0);
+  });
+
+  it("migrates v3 save payload to v4 splitting efficiency into speed/value and seeding rivals", () => {
+    let st = createInitialState("v3迁移测试", "hard");
+    st = startProject(st, {
+      blueprintId: "s_code",
+      codename: "V3Proj",
+      architecture: "transformer",
+      employeeIds: [st.employees[0].id],
+      datasetIds: [st.datasets[0].id],
+      allocatedTflops: 120,
+    });
+    const rawState = JSON.parse(JSON.stringify(st)) as Record<string, unknown>;
+    delete rawState.difficulty;
+    delete rawState.rivalStudios;
+    delete rawState.npcModels;
+    const projects = rawState.projects as Record<string, unknown>[];
+    projects[0].liveStats = { coding: 10, art: 5, agi: 8, knowledge: 12, usability: 9, safety: 11, efficiency: 42 };
+    rawState.releasedModels = [
+      {
+        id: "mdl_v3",
+        name: "LegacyV3",
+        track: "side",
+        architecture: "transformer",
+        focus: "coding",
+        releaseStrategy: "closed",
+        releasedAtMinute: 2000,
+        status: "active",
+        servingTflops: 20,
+        storageTB: 0.4,
+        metrics: {
+          coding: 70,
+          art: 30,
+          agi: 50,
+          knowledge: 65,
+          usability: 60,
+          safety: 68,
+          efficiency: 77,
+          overall: 66,
+          tier: "B",
+          rivalBeat: 2,
+          hallucination: 14,
+        },
+        tier: "B",
+        techScore: 66,
+        userScore: 65,
+        hallucinationRate: 14,
+        regulatoryImpact: 0,
+        headlines: [],
+        userComments: [],
+        revenue: { a: 200, b: 500, c: 300 },
+        baseRevenue: { a: 200, b: 500, c: 300 },
+        lifeDays: 55,
+        totalEarned: 2000,
+        decay: 1,
+      },
+    ];
+
+    const v3Payload = {
+      saveVersion: 3,
+      companyName: st.companyName,
+      summary: { day: 30, level: 1, funds: st.funds, reputation: 5, modelsCount: 1, staffCount: 3 },
+      state: { ...rawState, version: 3, totalMinutes: 30 * 1440 },
+    };
+
+    const migrated = validateAndMigrateSave(v3Payload);
+    expect(migrated.version).toBe(SAVE_VERSION);
+    expect(migrated.difficulty).toBe("normal");
+    expect(migrated.projects[0].liveStats.speed).toBe(42);
+    expect(migrated.projects[0].liveStats.value).toBe(42);
+    expect(migrated.releasedModels[0].metrics.speed).toBe(77);
+    expect(migrated.releasedModels[0].metrics.value).toBe(77);
+    expect(migrated.rivalStudios.length).toBeGreaterThanOrEqual(6);
+    expect(migrated.npcModels.length).toBeGreaterThanOrEqual(6);
   });
 });
