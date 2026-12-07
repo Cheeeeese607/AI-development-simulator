@@ -1,7 +1,7 @@
 # 《AI模型开发物语》 (AI Model Dev Story)
 
 一款 2D 像素风、致敬开罗模拟经营系列的 AI 公司经营与模型研发摸鱼网页游戏，基于 **React + TypeScript + HTML5 HiDPI Canvas** 构建，后端采用 **Cloudflare Workers + D1** 提供轻量云账号与存档托管。
-
+目前已部署在https://aigame.cheeself.com/ 欢迎访问体验
 ---
 
 ## 核心玩法与特色
