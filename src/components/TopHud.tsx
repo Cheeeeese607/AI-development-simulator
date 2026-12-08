@@ -6,7 +6,7 @@ import { PxIcon } from "./PixelIcons";
 interface TopHudProps {
   state: GameState;
   menuPaused?: boolean;
-  onOpenFacility: (tab: "company" | "settings" | "compute" | "data") => void;
+  onOpenFacility: (tab: "company" | "settings" | "compute" | "data" | "stock") => void;
 }
 
 export function TopHud({ state, menuPaused = false, onOpenFacility }: TopHudProps) {
@@ -16,6 +16,11 @@ export function TopHud({ state, menuPaused = false, onOpenFacility }: TopHudProp
   const storageTotal = totalStorageTB(state);
   const cal = calendarOf(state.totalMinutes);
   const isPaused = state.speed === 0 || menuPaused;
+  const stockListed = Boolean(state.stock?.listed);
+  const stockPct =
+    stockListed && state.stock.prevPrice > 0
+      ? ((state.stock.price - state.stock.prevPrice) / state.stock.prevPrice) * 100
+      : 0;
 
   return (
     <header className="px-box bg-[#fdf6e3] sm:h-11 px-1.5 sm:px-2.5 py-1 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1 sm:gap-2 relative z-30 shrink-0">
@@ -57,6 +62,21 @@ export function TopHud({ state, menuPaused = false, onOpenFacility }: TopHudProp
           <PxIcon name="money" size={13} />
           <span>{fmtMoney(state.funds)}</span>
         </div>
+        {stockListed && (
+          <button
+            type="button"
+            onClick={() => onOpenFacility("stock")}
+            className="hidden md:flex border-2 border-[#1e1b2e] bg-white hover:bg-amber-50 px-1.5 sm:px-2 py-0.5 font-black items-center gap-1 shrink-0"
+            title="公司股价（点击进入股票市场）"
+          >
+            <PxIcon name="stock" size={13} />
+            <span>${state.stock.price.toFixed(1)}</span>
+            <span className={`text-[10px] ${stockPct >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+              {stockPct >= 0 ? "+" : ""}
+              {stockPct.toFixed(1)}%
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onOpenFacility("company")}

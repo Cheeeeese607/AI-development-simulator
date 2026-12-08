@@ -26,7 +26,7 @@ export function newId(state: GameState, prefix: string): string {
   return `${prefix}${state.nextId}`;
 }
 
-export const BASE_STORAGE_TB = 4;
+export const BASE_STORAGE_TB = 2;
 
 export const dayOf = (minutes: number) => Math.floor(minutes / MIN_PER_DAY) + 1;
 export const hourOf = (minutes: number) => Math.floor((minutes % MIN_PER_DAY) / 60);

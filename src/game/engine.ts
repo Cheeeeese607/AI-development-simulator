@@ -22,6 +22,14 @@ import {
 } from "./catalog";
 import { createPendingEvent, resolveEvent, rollRandomEvent } from "./events";
 import {
+  STOCK_FEE_RATE,
+  applyStockShock,
+  createInitialStockState,
+  listCompanyStock,
+  round2,
+  stepDailyStockMarket,
+} from "./stock";
+import {
   RECOVER_AWAKE,
   RECOVER_SLEEP,
   TRACK_LIFE,
@@ -215,6 +223,7 @@ export function createInitialState(companyName = "星火智算 AI", difficulty: 
     nextId: 20,
     flags: {},
     dataGB: 0,
+    stock: createInitialStockState(false, 1),
     toasts: [],
   };
 
@@ -367,13 +376,14 @@ function stepProjects(s: GameState, hour: number, weekday: number): void {
     const syn = mergeEffects(activeSynergies(team));
 
     if (p.phase === "data") {
-      // Human-driven data collection & cleaning
-      let work = 0;
+      // Human-driven data collection & cleaning (diminishing returns for large teams)
+      let rawPower = 0;
       for (const e of activeTeam) {
-        const power = (0.5 * e.stats.data + 0.3 * e.stats.engineering + 0.2 * e.stats.algorithm) / 40;
-        work += power * empEfficiency(e);
+        const power = (0.5 * e.stats.data + 0.3 * e.stats.engineering + 0.2 * e.stats.algorithm) / 48;
+        rawPower += power * empEfficiency(e);
       }
-      work *= 1 + syn.output + syn.dataQuality * 0.4;
+      const effectivePower = rawPower <= 1.8 ? rawPower : 1.8 + Math.pow(rawPower - 1.8, 0.65) * 0.9;
+      const work = effectivePower * (1 + syn.output * 0.7 + syn.dataQuality * 0.35);
       const prev = p.progress;
       p.progress = clamp(prev + (work / Math.max(1, p.dataWork)) * 100, 0, 100);
       if (p.progress >= 100) {
@@ -392,7 +402,7 @@ function stepProjects(s: GameState, hour: number, weekday: number): void {
         const power = (0.5 * e.stats.algorithm + 0.35 * e.stats.engineering + 0.15 * e.stats.safety) / 42;
         activePower += power * empEfficiency(e);
       }
-      const humanBoost = 0.45 + 0.75 * clamp(activePower / 2.2, 0, 1.3);
+      const humanBoost = 0.72 + 0.78 * clamp(activePower / 2.0, 0, 1.35);
       const speedMult = clamp(1 + syn.trainSpeed + syn.output * 0.4 + (route?.mods.trainSpeed ?? 0), 0.4, 2.4);
       const work = cf * humanBoost * speedMult;
       const prev = p.progress;
@@ -443,7 +453,7 @@ function stepProjects(s: GameState, hour: number, weekday: number): void {
     }
 
     // Update live visualized model attribute growth
-    const ratio = p.phase === "data" ? (p.progress / 100) * 0.3 : p.phase === "training" ? 0.3 + (p.progress / 100) * 0.7 : 1;
+    const ratio = p.phase === "data" ? (p.progress / 100) * 0.35 : p.phase === "training" ? 0.35 + (p.progress / 100) * 0.65 : 1;
     const target = estimateProjectStats(s, p);
     const prevStats: ProjectLiveStats = p.liveStats ?? {
       coding: 0,
@@ -698,7 +708,7 @@ function evaluateAnnualAwards(s: GameState, ceremonyYear: number): AnnualAwardsR
     s.regulatoryRisk = clamp(s.regulatoryRisk + totalRegDelta, 0, 100);
   }
 
-  const summary =
+  let summary =
     playerEntries.length === 0
       ? `第 ${targetYear} 年公司暂无发布模型，只能遗憾观礼。`
       : winCount > 0
@@ -706,6 +716,25 @@ function evaluateAnnualAwards(s: GameState, ceremonyYear: number): AnnualAwardsR
         : nomCount > 0
           ? `获得 ${nomCount} 项年度提名！奖金 ${fmtMoney(totalCash)}，声望 +${totalRep}，明年继续冲击桂冠！`
           : `第 ${targetYear} 年参赛模型暂未进入奖项前茅，继续提升算力与数据吧！`;
+
+  if (s.stock?.listed) {
+    const wonBestOverall = awards.some((a) => a.id === "best_overall" && a.playerOutcome === "winner");
+    let stockPct = 0;
+    let stockTitle = "";
+    if (winCount > 0) {
+      stockPct = clamp(0.08 + winCount * 0.045 + (wonBestOverall ? 0.06 : 0), 0.08, 0.28);
+      stockTitle = `年度大赏斩获 ${winCount} 项大奖，股价飙升`;
+    } else if (nomCount > 0) {
+      stockPct = clamp(0.03 + nomCount * 0.01, 0.03, 0.07);
+      stockTitle = `年度大赏收获 ${nomCount} 项提名，市场温和看多`;
+    } else {
+      stockPct = playerEntries.length === 0 ? -0.13 : -0.1;
+      stockTitle = "年度大赏颗粒无收，股价承压下跌";
+    }
+    const applied = applyStockShock(s, stockPct, stockTitle, undefined, true);
+    const sign = applied >= 0 ? "+" : "";
+    summary += ` 股价${applied >= 0 ? "上涨" : "下跌"} ${sign}${(applied * 100).toFixed(1)}%。`;
+  }
 
   return { year: ceremonyYear, themeTitle: theme.title, topRanking, awards, totalCash, totalRep, summary };
 }
@@ -753,6 +782,9 @@ function stepMidnight(s: GameState): void {
       };
       s.techCommunityRep -= 6;
       addLog(s, "business", `${m.name} 闭源商业化`, "30天窗口期结束，切换为闭源收费，社区略有怨言。");
+      if (s.stock?.listed) {
+        applyStockShock(s, 0.025, `${m.name} 转闭源商业化，营收预期提升`);
+      }
     }
 
     if (m.suspendedUntil && s.totalMinutes < m.suspendedUntil) {
@@ -780,7 +812,7 @@ function stepMidnight(s: GameState): void {
 
   // Convert accumulated user feedback data into an actual dataset every 120 GB (if storage permits)
   if (s.dataGB >= 120) {
-    if (freeStorageTB(s) >= 0.2) {
+    if (freeStorageTB(s) >= 1.0) {
       s.dataGB -= 120;
       s.flags.storageWarned = false;
       const n = s.datasets.filter((d) => d.source === "feedback").length + 1;
@@ -788,7 +820,7 @@ function stepMidnight(s: GameState): void {
         id: newId(s, "ds"),
         name: `线上用户回流数据 #${n}`,
         source: "feedback",
-        sizeTB: 0.2,
+        sizeTB: 1.0,
         quality: 78,
         diversity: 68,
         bias: 26,
@@ -895,6 +927,15 @@ function stepMidnight(s: GameState): void {
       );
       if (res.isBreakthrough || beatLeader) {
         toast(s, `行业快讯：${res.model.studio} 发布 ${res.model.name} (${res.model.overall}分)`, "info");
+        if (s.stock?.listed) {
+          applyStockShock(
+            s,
+            beatLeader ? -0.04 : -0.025,
+            `竞品 ${res.model.studio} 发布 ${res.model.name}，竞争加剧`,
+            undefined,
+            true,
+          );
+        }
       }
     }
   }
@@ -922,6 +963,9 @@ function stepMidnight(s: GameState): void {
   if (s.regulatoryRisk > 0 && rnd(s) < 0.35) {
     s.regulatoryRisk = Math.max(0, s.regulatoryRisk - 0.5);
   }
+
+  // 9. Daily stock market close (when listed at Lv.5)
+  stepDailyStockMarket(s);
 }
 
 function tickOneInPlace(s: GameState): void {
@@ -1037,8 +1081,8 @@ export function startProject(
     focus: bp.focus,
     phase: "data",
     progress: 0,
-    dataWork: bp.days * 0.25 * 900,
-    trainWork: bp.days * 0.75 * 1050,
+    dataWork: Math.round(bp.days * 0.38 * 1050),
+    trainWork: Math.round(bp.days * 0.62 * 760),
     assignedEmployeeIds: [...opts.employeeIds],
     datasetIds: [...opts.datasetIds],
     allocatedTflops: alloc,
@@ -1214,12 +1258,12 @@ export function publishProjectModel(
 
   // Open-source or high-tier releases unlock fresh community feedback data if storage allows
   if (strategy === "open") {
-    if (freeStorageTB(s) >= 0.35) {
+    if (freeStorageTB(s) >= 1.5) {
       s.datasets.push({
         id: newId(s, "ds"),
         name: `${name} 开源社区反馈`,
         source: "feedback",
-        sizeTB: 0.35,
+        sizeTB: 1.5,
         quality: clamp(68 + Math.round(mt.overall * 0.18), 65, 92),
         diversity: 74,
         bias: 22,
@@ -1230,6 +1274,23 @@ export function publishProjectModel(
     } else {
       toast(s, "存储空间已满，无法接收开源社区反馈数据集", "bad");
     }
+  }
+
+  if (s.stock?.listed) {
+    const isFlagship = p.track === "flagship";
+    let stockPct = 0;
+    if (mt.tier === "S+") stockPct = isFlagship ? 0.22 : 0.18;
+    else if (mt.tier === "S") stockPct = isFlagship ? 0.15 : 0.12;
+    else if (mt.tier === "A") stockPct = isFlagship ? 0.08 : 0.06;
+    else if (mt.tier === "B") stockPct = isFlagship ? -0.015 : 0.015;
+    else if (mt.tier === "C") stockPct = isFlagship ? -0.09 : -0.06;
+    else stockPct = isFlagship ? -0.16 : -0.12;
+
+    if (mt.hallucination >= 30) stockPct -= 0.03;
+    if (strategy === "closed" && (mt.tier === "S+" || mt.tier === "S" || mt.tier === "A")) stockPct += 0.02;
+    if (strategy === "open" && (mt.tier === "S+" || mt.tier === "S")) stockPct += 0.01;
+
+    applyStockShock(s, stockPct, `发布新品「${name}」（${mt.tier}级 · ${mt.overall}分）`);
   }
 
   s.pendingReport = { modelId };
@@ -1247,11 +1308,24 @@ export function retireModel(state: GameState, modelId: string): GameState {
   const s = cloneState(state);
   const m = s.releasedModels.find((x) => x.id === modelId);
   if (!m || m.status === "retired") return s;
+  const dailyRev = m.revenue.a + m.revenue.b + m.revenue.c;
   m.status = "retired";
   m.retiredAtMinute = s.totalMinutes;
   m.revenue = { a: 0, b: 0, c: 0 };
   addLog(s, "business", `下架模型：${m.name}`, `释放部署算力 ${m.servingTflops} TFLOPs 与 ${m.storageTB} TB 存储空间`);
   toast(s, `已下架「${m.name}」，释放 ${m.servingTflops} TF 算力与 ${m.storageTB} TB 存储`, "good");
+  if (s.stock?.listed) {
+    let pct = -0.025;
+    let title = `下架产品「${m.name}」，市场关注后续接棒`;
+    if (m.decay > 0.45 && dailyRev > 2000) {
+      pct = m.track === "flagship" ? -0.08 : -0.05;
+      title = `下架主力模型「${m.name}」，营收预期承压`;
+    } else if (m.decay <= 0.25) {
+      pct = 0.015;
+      title = `淘汰老旧模型「${m.name}」，释放算力提振效率`;
+    }
+    applyStockShock(s, pct, title);
+  }
   return s;
 }
 
@@ -1462,6 +1536,9 @@ export function upgradeCompany(state: GameState): GameState {
   s.level = next.level;
   addLog(s, "milestone", `公司晋升：${next.name} (Lv.${next.level})`, `解锁：${next.unlocks}`, true);
   toast(s, `恭喜晋升为「${next.name}」`, "good");
+  if (s.level === 5 && !s.stock?.listed) {
+    listCompanyStock(s);
+  }
   return s;
 }
 
@@ -1532,19 +1609,83 @@ export function dismissAwards(state: GameState): GameState {
   return s;
 }
 
-export function dismissToast(state: GameState, id: string): GameState {
+export function buyStock(state: GameState, shares: number): GameState {
   const s = cloneState(state);
-  s.toasts = s.toasts.filter((t) => t.id !== id);
+  if (s.level < 5 || !s.stock?.listed) {
+    toast(s, "需公司达到 Lv.5 解锁上市股票系统后才可交易", "bad");
+    return s;
+  }
+  const qty = Math.floor(shares);
+  if (!Number.isFinite(qty) || qty < 1) {
+    toast(s, "买入股数需为正整数", "bad");
+    return s;
+  }
+  const available = Math.max(0, s.stock.totalShares - s.stock.ownedShares);
+  if (qty > available) {
+    toast(s, `超出可流通股数上限（剩余可买 ${available.toLocaleString("en-US")} 股）`, "bad");
+    return s;
+  }
+  const gross = round2(qty * s.stock.price);
+  const fee = Math.max(1, Math.round(gross * STOCK_FEE_RATE));
+  const totalCost = round2(gross + fee);
+  if (s.funds < totalCost) {
+    toast(s, `资金不足，需 ${fmtMoney(totalCost)}（含手续费 ${fmtMoney(fee)}）`, "bad");
+    return s;
+  }
+  const prevShares = s.stock.ownedShares;
+  const newShares = prevShares + qty;
+  const totalBook = prevShares * s.stock.avgBuyPrice + gross + fee;
+  s.stock.avgBuyPrice = round2(totalBook / newShares);
+  s.stock.ownedShares = newShares;
+  s.funds = round2(s.funds - totalCost);
+  addLog(s, "business", `买入股票 ${qty} 股`, `成交价 $${s.stock.price.toFixed(2)}，支出 ${fmtMoney(totalCost)}（含手续费 ${fmtMoney(fee)}）`);
+  toast(s, `成功买入 ${qty.toLocaleString("en-US")} 股 $${s.stock.ticker}，成交价 $${s.stock.price.toFixed(2)}`, "good");
   return s;
+}
+
+export function sellStock(state: GameState, shares: number): GameState {
+  const s = cloneState(state);
+  if (s.level < 5 || !s.stock?.listed) {
+    toast(s, "需公司达到 Lv.5 解锁上市股票系统后才可交易", "bad");
+    return s;
+  }
+  if (s.stock.ownedShares <= 0) {
+    toast(s, "当前未持有任何股票", "bad");
+    return s;
+  }
+  const qty = Math.min(s.stock.ownedShares, Math.floor(shares));
+  if (!Number.isFinite(qty) || qty < 1) {
+    toast(s, "卖出股数需为正整数", "bad");
+    return s;
+  }
+  const gross = round2(qty * s.stock.price);
+  const fee = Math.max(1, Math.round(gross * STOCK_FEE_RATE));
+  const proceeds = round2(gross - fee);
+  const pnl = round2((s.stock.price - s.stock.avgBuyPrice) * qty - fee);
+
+  s.funds = round2(s.funds + proceeds);
+  s.stock.ownedShares -= qty;
+  if (s.stock.ownedShares <= 0) {
+    s.stock.ownedShares = 0;
+    s.stock.avgBuyPrice = 0;
+  }
+  s.stock.realizedPnl = round2(s.stock.realizedPnl + pnl);
+  const pnlLabel = `${pnl >= 0 ? "+" : ""}${fmtMoney(pnl)}`;
+  addLog(s, "business", `卖出股票 ${qty} 股`, `成交价 $${s.stock.price.toFixed(2)}，回笼 ${fmtMoney(proceeds)}，盈亏 ${pnlLabel}`);
+  toast(s, `卖出 ${qty.toLocaleString("en-US")} 股 $${s.stock.ticker}，实现盈亏 ${pnlLabel}`, pnl >= 0 ? "good" : "bad");
+  return s;
+}
+
+export function dismissToast(state: GameState, id: string): GameState {
+  if (!state.toasts.some((t) => t.id === id)) return state;
+  return { ...state, toasts: state.toasts.filter((t) => t.id !== id) };
 }
 
 export function dismissToasts(state: GameState, ids: string[]): GameState {
   if (ids.length === 0) return state;
   const set = new Set(ids);
   if (!state.toasts.some((t) => set.has(t.id))) return state;
-  const s = cloneState(state);
-  s.toasts = s.toasts.filter((t) => !set.has(t.id));
-  return s;
+  return { ...state, toasts: state.toasts.filter((t) => !set.has(t.id)) };
 }
 
 export function refreshCandidatesNow(state: GameState): GameState {

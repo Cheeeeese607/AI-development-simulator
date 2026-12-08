@@ -12,6 +12,7 @@ import {
   ROUTES,
   SCHEDULE_PRESETS,
   SYNERGIES,
+  TRACK_INFO,
   TRAITS,
   activeSynergies,
   getAnnualTheme,
@@ -19,8 +20,10 @@ import {
 import { servingTflops, trainingTflops, usedTflops } from "../game/engine";
 import { STRATEGY_INFO, predictSchedule } from "../game/formulas";
 import { buildSavePayload, validateAndMigrateSave } from "../game/save";
+import { STOCK_FEE_RATE } from "../game/stock";
 import type { GameState, TechRoute } from "../game/types";
 import {
+  BASE_STORAGE_TB,
   calendarOf,
   dailyCloud,
   dailyPower,
@@ -48,6 +51,7 @@ export type FacilityTab =
   | "models"
   | "ranking"
   | "company"
+  | "stock"
   | "log"
   | "settings";
 
@@ -77,6 +81,8 @@ interface FacilityDrawerProps {
   onUpgradeCompany: () => void;
   onSelectRoute: (route: TechRoute) => void;
   onAcceptFunding: () => void;
+  onBuyStock: (shares: number) => void;
+  onSellStock: (shares: number) => void;
   onSetSpeed: (s: number) => void;
   onToggleNightFF: () => void;
   onToggleSound: () => void;
@@ -138,6 +144,8 @@ export function FacilityDrawer({
   onUpgradeCompany,
   onSelectRoute,
   onAcceptFunding,
+  onBuyStock,
+  onSellStock,
   onSetSpeed,
   onToggleNightFF,
   onToggleSound,
@@ -159,6 +167,7 @@ export function FacilityDrawer({
 
   const [showSchedule, setShowSchedule] = useState(false);
   const [rankSort, setRankSort] = useState<RankSortKey>("overall");
+  const [tradeShares, setTradeShares] = useState<string>("100");
   const [startH, setStartH] = useState(state.schedule.startHour);
   const [endH, setEndH] = useState(state.schedule.endHour);
   const [weekends, setWeekends] = useState(state.schedule.workWeekends);
@@ -172,6 +181,7 @@ export function FacilityDrawer({
     { id: "models", icon: "models", label: "模型" },
     { id: "ranking", icon: "ranking", label: "榜单" },
     { id: "company", icon: "company", label: "公司" },
+    { id: "stock", icon: "stock", label: "股市" },
     { id: "log", icon: "log", label: "日志" },
     { id: "settings", icon: "settings", label: "设置" },
   ];
@@ -568,7 +578,7 @@ export function FacilityDrawer({
                     算力：<b>{tflopsUsed}/{tflopsAll} TF</b> <span className="text-slate-400">(研发 {tflopsTrain} + 模型服务 {tflopsServe})</span>
                   </div>
                   <div>
-                    存储：<b>{storageUsed.toFixed(1)}/{storageAll} TB</b> <span className="text-slate-400">(含内置 4TB)</span> · 倍率 <b>{state.compute.marketPriceMultiplier}x</b>
+                    存储：<b>{storageUsed.toFixed(1)}/{storageAll} TB</b> <span className="text-slate-400">(含内置 {BASE_STORAGE_TB}TB)</span> · 倍率 <b>{state.compute.marketPriceMultiplier}x</b>
                   </div>
                 </div>
               </div>
@@ -774,9 +784,16 @@ export function FacilityDrawer({
                     <div key={m.id} className="border-2 border-[#1e1b2e] bg-white p-3 text-xs space-y-2 tabular-nums">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 font-black bg-amber-400 border border-[#1e1b2e]">{m.tier}</span>
+                          <span
+                            className="px-1.5 py-0.5 font-black text-white border border-[#1e1b2e]"
+                            style={{ backgroundColor: TRACK_INFO[m.track].color }}
+                          >
+                            {TRACK_INFO[m.track].shortLabel}
+                          </span>
                           <span className="font-black text-sm">{m.name}</span>
-                          <span className="text-[11px] text-[#5b5570]">({STRATEGY_INFO[m.releaseStrategy].label})</span>
+                          <span className="text-[11px] text-[#5b5570]">
+                            ({m.tier}级 · {STRATEGY_INFO[m.releaseStrategy].label})
+                          </span>
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="font-black text-emerald-700">
@@ -814,11 +831,18 @@ export function FacilityDrawer({
                     <div className="pt-2 space-y-1.5">
                       <div className="font-black text-xs text-[#5b5570]">已下架归档 ({retiredModels.length})</div>
                       {retiredModels.map((m) => (
-                        <div key={m.id} className="border border-[#1e1b2e]/50 bg-slate-100 px-3 py-2 flex items-center justify-between text-xs text-[#5b5570] tabular-nums">
-                          <span>
-                            <b>{m.name}</b> ({m.tier}级 · {m.metrics.overall}分)
+                        <div key={m.id} className="border border-[#1e1b2e]/50 bg-slate-100 px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#5b5570] tabular-nums">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="px-1 py-0.5 font-bold text-[10px] text-white border border-[#1e1b2e] shrink-0"
+                              style={{ backgroundColor: TRACK_INFO[m.track].color }}
+                            >
+                              {TRACK_INFO[m.track].shortLabel}
+                            </span>
+                            <b className="truncate">{m.name}</b>
+                            <span className="shrink-0">({m.tier}级 · {m.metrics.overall}分)</span>
                           </span>
-                          <span>历史累计营收 {fmtMoney(m.totalEarned)} · 已释放资源</span>
+                          <span className="shrink-0">历史累计营收 {fmtMoney(m.totalEarned)} · 已释放资源</span>
                         </div>
                       ))}
                     </div>
@@ -1116,6 +1140,32 @@ export function FacilityDrawer({
                 )}
               </div>
 
+              <div className="border-2 border-[#1e1b2e] bg-white p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-black text-sm flex items-center gap-1.5">
+                    <PxIcon name="stock" size={14} />
+                    <span>资本市场与 IPO 上市</span>
+                  </div>
+                  {state.level >= 5 && state.stock?.listed ? (
+                    <div className="text-[#5b5570] mt-0.5 tabular-nums">
+                      已挂牌 <b>${state.stock.ticker}</b> · 现价 <b>${state.stock.price.toFixed(2)}</b> · 持股{" "}
+                      <b>{state.stock.ownedShares.toLocaleString("en-US")}</b> 股
+                    </div>
+                  ) : (
+                    <div className="text-[#5b5570] mt-0.5">
+                      升至 <b>Lv.5 (AI 巨头)</b> 后解锁上市股票系统，可买卖本公司股票，受新品发布、年度获奖与舆论事件影响。
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeTab("stock")}
+                  className={`px-btn px-3 py-1.5 ${state.level >= 5 && state.stock?.listed ? "bg-amber-300" : "bg-slate-100"}`}
+                >
+                  {state.level >= 5 && state.stock?.listed ? "进入股票市场" : "查看上市说明"}
+                </button>
+              </div>
+
               <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-1.5 text-xs tabular-nums">
                 <div className="font-black text-sm flex items-center gap-1.5">
                   <PxIcon name="chart" size={14} />
@@ -1140,6 +1190,326 @@ export function FacilityDrawer({
               </div>
             </div>
           )}
+
+          {/* 7.5 STOCK MARKET (LV.5 IPO) */}
+          {tab === "stock" && (() => {
+            const stock = state.stock;
+            if (state.level < 5 || !stock?.listed) {
+              return (
+                <div className="border-2 border-[#1e1b2e] bg-white p-5 text-center space-y-3 text-xs">
+                  <div className="flex justify-center">
+                    <PxIcon name="stock" size={36} />
+                  </div>
+                  <div className="text-base font-black">上市股票系统（公司 Lv.5 解锁）</div>
+                  <p className="text-[#5b5570] max-w-lg mx-auto leading-relaxed">
+                    当公司晋升至 <b>Lv.5 AI 巨头</b> 时将正式敲钟上市（股票代码 <b>$AIMD</b>）。
+                    你可以低买高卖本公司股票赚取差价盈利；新模型发布评级与下架、年度是否获奖、社会舆论、竞品突破与突发事件都会实时推动股价波动。
+                  </p>
+                  <div className="inline-flex items-center gap-2 bg-[#f4ebd0] border border-[#1e1b2e] px-3 py-1.5 font-bold">
+                    <span>当前公司等级：Lv.{state.level}</span>
+                    <span>·</span>
+                    <span>目标：Lv.5</span>
+                  </div>
+                  <div>
+                    <button type="button" onClick={() => onChangeTab("company")} className="px-btn px-4 py-2 bg-amber-400">
+                      前往公司成长升级
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            const day = dayOf(state.totalMinutes);
+            const listedDays = Math.max(1, day - stock.listedAtDay + 1);
+            const changePct = stock.prevPrice > 0 ? ((stock.price - stock.prevPrice) / stock.prevPrice) * 100 : 0;
+            const isUp = changePct >= 0;
+            const sentText =
+              stock.sentiment >= 0.1
+                ? "市场狂热"
+                : stock.sentiment >= 0.02
+                  ? "情绪乐观"
+                  : stock.sentiment <= -0.1
+                    ? "恐慌抛压"
+                    : stock.sentiment <= -0.02
+                      ? "情绪谨慎"
+                      : "交投平稳";
+
+            const rawHist = stock.history ?? [];
+            const chartPts =
+              rawHist.length === 0
+                ? [{ day, price: stock.price }]
+                : rawHist.length === 1
+                  ? [
+                      { day: rawHist[0].day, price: rawHist[0].price },
+                      { day, price: stock.price },
+                    ]
+                  : [...rawHist.slice(0, -1), { day, price: stock.price }];
+
+            const w = 420;
+            const h = 116;
+            const prices = chartPts.map((pt) => pt.price);
+            const rawMin = Math.min(...prices, stock.fairValue);
+            const rawMax = Math.max(...prices, stock.fairValue);
+            const span = Math.max(4, rawMax - rawMin);
+            const lo = Math.max(1, rawMin - span * 0.15);
+            const hi = rawMax + span * 0.15;
+            const yOf = (val: number) => h - 10 - ((val - lo) / Math.max(1, hi - lo)) * (h - 20);
+            const polyPts = chartPts
+              .map((pt, idx) => {
+                const x = chartPts.length === 1 ? w / 2 : 12 + (idx / (chartPts.length - 1)) * (w - 24);
+                return `${x.toFixed(1)},${yOf(pt.price).toFixed(1)}`;
+              })
+              .join(" ");
+            const fvY = yOf(stock.fairValue);
+
+            const availToBuy = Math.max(0, stock.totalShares - stock.ownedShares);
+            const maxAffordable = (() => {
+              if (stock.price <= 0 || state.funds < stock.price) return 0;
+              let q = Math.min(availToBuy, Math.floor(state.funds / (stock.price * (1 + STOCK_FEE_RATE))));
+              while (q > 0) {
+                const gross = q * stock.price;
+                const fee = Math.max(1, Math.round(gross * STOCK_FEE_RATE));
+                if (gross + fee <= state.funds) break;
+                q -= 1;
+              }
+              return Math.max(0, q);
+            })();
+
+            const parsedShares = Math.max(0, Math.floor(Number(tradeShares) || 0));
+            const previewBuyGross = parsedShares * stock.price;
+            const previewBuyFee = parsedShares > 0 ? Math.max(1, Math.round(previewBuyGross * STOCK_FEE_RATE)) : 0;
+            const previewBuyTotal = previewBuyGross + previewBuyFee;
+
+            const holdingValue = stock.ownedShares * stock.price;
+            const unrealizedPnl =
+              stock.ownedShares > 0 && stock.avgBuyPrice > 0
+                ? (stock.price - stock.avgBuyPrice) * stock.ownedShares
+                : 0;
+            const unrealizedPct =
+              stock.ownedShares > 0 && stock.avgBuyPrice > 0
+                ? ((stock.price - stock.avgBuyPrice) / stock.avgBuyPrice) * 100
+                : 0;
+
+            return (
+              <div className="space-y-3 text-xs tabular-nums">
+                {/* Stock Header Terminal */}
+                <div className="border-2 border-[#1e1b2e] bg-[#141222] text-white p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 bg-amber-400 text-[#1e1b2e] font-black">${stock.ticker}</span>
+                      <span className="font-black text-sm">{state.companyName}</span>
+                      <span className="text-[11px] text-slate-400">上市第 {listedDays} 天</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 mt-1 flex flex-wrap gap-3">
+                      <span>估值中枢：<b>${stock.fairValue.toFixed(2)}</b></span>
+                      <span>舆论情绪：<b>{sentText}</b></span>
+                      <span>总市值：<b>{fmtMoney(stock.price * stock.totalShares)}</b></span>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xl font-black text-amber-300">${stock.price.toFixed(2)}</div>
+                    <div className={`font-black ${isUp ? "text-emerald-400" : "text-rose-400"}`}>
+                      今日 {isUp ? "+" : ""}
+                      {changePct.toFixed(2)}%
+                    </div>
+                  </div>
+                </div>
+
+                {/* Price Trend Chart */}
+                <div className="border-2 border-[#1e1b2e] bg-[#141222] text-white p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>股价走势（近 {chartPts.length} 个交易点）</span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-cyan-300">━━ 实时股价</span>
+                      <span className="text-amber-400">┄┄ 估值中枢 ${stock.fairValue.toFixed(1)}</span>
+                    </div>
+                  </div>
+                  <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-28 block bg-[#0f0d1a] border border-slate-700">
+                    <line
+                      x1="8"
+                      y1={fvY.toFixed(1)}
+                      x2={w - 8}
+                      y2={fvY.toFixed(1)}
+                      stroke="#f59e0b"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 3"
+                    />
+                    <polyline
+                      fill="none"
+                      stroke={isUp ? "#34d399" : "#fb7185"}
+                      strokeWidth="2.2"
+                      points={polyPts}
+                    />
+                  </svg>
+                </div>
+
+                {/* Portfolio + Trading Controls */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-2">
+                    <div className="font-black text-sm flex items-center gap-1.5">
+                      <PxIcon name="briefcase" size={14} />
+                      <span>我的股票持仓</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 bg-[#f4ebd0] border border-[#1e1b2e]/40 p-2">
+                      <div>
+                        <div className="text-[11px] text-[#5b5570]">持有股数</div>
+                        <div className="font-black text-sm">{stock.ownedShares.toLocaleString("en-US")} 股</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-[#5b5570]">持仓市值</div>
+                        <div className="font-black text-sm">{fmtMoney(holdingValue)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-[#5b5570]">持仓均价</div>
+                        <div className="font-black">{stock.avgBuyPrice > 0 ? `$${stock.avgBuyPrice.toFixed(2)}` : "-"}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-[#5b5570]">浮动盈亏</div>
+                        <div className={`font-black ${unrealizedPnl >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                          {unrealizedPnl >= 0 ? "+" : ""}
+                          {fmtMoney(unrealizedPnl)} ({unrealizedPct >= 0 ? "+" : ""}
+                          {unrealizedPct.toFixed(1)}%)
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[#5b5570]">
+                      <span>
+                        累计已实现盈亏：
+                        <b className={`ml-1 ${stock.realizedPnl >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                          {stock.realizedPnl >= 0 ? "+" : ""}
+                          {fmtMoney(stock.realizedPnl)}
+                        </b>
+                      </span>
+                      <span>可买上限：{availToBuy.toLocaleString("en-US")} 股</span>
+                    </div>
+                  </div>
+
+                  <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-sm">委托交易</span>
+                      <span className="text-[11px] text-[#5b5570]">现金：{fmtMoney(state.funds)}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        step={10}
+                        value={tradeShares}
+                        onChange={(e) => setTradeShares(e.target.value)}
+                        className="flex-1 bg-white border-2 border-[#1e1b2e] px-2 py-1 font-black"
+                        placeholder="输入股数"
+                      />
+                      <button
+                        type="button"
+                        disabled={parsedShares < 1 || maxAffordable < parsedShares}
+                        onClick={() => onBuyStock(parsedShares)}
+                        className="px-btn px-3 py-1 bg-emerald-400"
+                      >
+                        买入
+                      </button>
+                      <button
+                        type="button"
+                        disabled={parsedShares < 1 || stock.ownedShares < 1}
+                        onClick={() => onSellStock(parsedShares)}
+                        className="px-btn px-3 py-1 bg-rose-400 text-white"
+                      >
+                        卖出
+                      </button>
+                    </div>
+                    <div className="text-[11px] text-[#5b5570]">
+                      预估买入成本：{fmtMoney(previewBuyTotal)}（含 0.2% 手续费 {fmtMoney(previewBuyFee)}）
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        disabled={maxAffordable < 100}
+                        onClick={() => onBuyStock(100)}
+                        className="px-btn px-2 py-1 bg-emerald-100 text-[11px]"
+                      >
+                        买100股
+                      </button>
+                      <button
+                        type="button"
+                        disabled={maxAffordable < 1000}
+                        onClick={() => onBuyStock(1000)}
+                        className="px-btn px-2 py-1 bg-emerald-100 text-[11px]"
+                      >
+                        买1000股
+                      </button>
+                      <button
+                        type="button"
+                        disabled={maxAffordable < 1}
+                        onClick={() => onBuyStock(Math.max(1, Math.floor(maxAffordable * 0.5)))}
+                        className="px-btn px-2 py-1 bg-emerald-200 text-[11px]"
+                      >
+                        半仓买入
+                      </button>
+                      <button
+                        type="button"
+                        disabled={maxAffordable < 1}
+                        onClick={() => onBuyStock(maxAffordable)}
+                        className="px-btn px-2 py-1 bg-emerald-300 text-[11px]"
+                      >
+                        全仓({maxAffordable})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stock.ownedShares < 1}
+                        onClick={() => onSellStock(Math.max(1, Math.floor(stock.ownedShares * 0.5)))}
+                        className="px-btn px-2 py-1 bg-rose-100 text-[11px]"
+                      >
+                        卖一半
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stock.ownedShares < 1}
+                        onClick={() => onSellStock(stock.ownedShares)}
+                        className="px-btn px-2 py-1 bg-rose-200 text-[11px]"
+                      >
+                        全部清仓
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Catalysts & Public Opinion Feed */}
+                <div className="border-2 border-[#1e1b2e] bg-white p-3 space-y-2">
+                  <div className="font-black text-sm flex items-center gap-1.5">
+                    <PxIcon name="news" size={14} />
+                    <span>股价异动与舆论快讯</span>
+                  </div>
+                  {stock.news.length === 0 ? (
+                    <div className="text-[#5b5570] py-2">市场风平浪静，等待下一条重大消息……</div>
+                  ) : (
+                    <div className="space-y-1 max-h-48 overflow-y-auto">
+                      {stock.news.map((n) => (
+                        <div
+                          key={n.id}
+                          className="border border-slate-200 bg-[#fdf6e3] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-bold text-[#5b5570] mr-1.5">第{n.day}天</span>
+                            <span className="font-bold text-[#1e1b2e]">{n.title}</span>
+                          </div>
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-black border border-[#1e1b2e] shrink-0 ${
+                              n.kind === "good"
+                                ? "bg-emerald-300 text-[#1e1b2e]"
+                                : n.kind === "bad"
+                                  ? "bg-rose-400 text-white"
+                                  : "bg-slate-200 text-[#1e1b2e]"
+                            }`}
+                          >
+                            {n.impactPct === 0 ? "IPO" : `${n.impactPct > 0 ? "+" : ""}${n.impactPct.toFixed(1)}%`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 8. LOG */}
           {tab === "log" && (

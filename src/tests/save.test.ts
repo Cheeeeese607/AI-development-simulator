@@ -111,8 +111,8 @@ describe("Save System", () => {
 
     const migrated = validateAndMigrateSave(legacyPayload);
     expect(migrated.version).toBe(SAVE_VERSION);
-    expect(migrated.compute.ownedRacks[0].storageTB).toBe(12);
-    expect(migrated.compute.cloudRentals[0].storageTB).toBe(4);
+    expect(migrated.compute.ownedRacks[0].storageTB).toBe(4);
+    expect(migrated.compute.cloudRentals[0].storageTB).toBe(1);
     expect(migrated.releasedModels[0].status).toBe("active");
     expect(migrated.releasedModels[0].servingTflops).toBeGreaterThan(0);
     expect(migrated.releasedModels[0].storageTB).toBe(1.5);
@@ -231,5 +231,35 @@ describe("Save System", () => {
     expect(migrated.releasedModels[0].metrics.value).toBe(77);
     expect(migrated.rivalStudios.length).toBeGreaterThanOrEqual(6);
     expect(migrated.npcModels.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("migrates v4 save payload to v5 adding unlisted or Lv.5 listed stock state", () => {
+    const stLv1 = createInitialState("v4迁移低级");
+    const rawLv1 = JSON.parse(JSON.stringify(stLv1)) as Record<string, unknown>;
+    delete rawLv1.stock;
+    const v4Lv1 = {
+      saveVersion: 4,
+      companyName: stLv1.companyName,
+      summary: { day: 1, level: 1, funds: stLv1.funds, reputation: 5, modelsCount: 0, staffCount: 3 },
+      state: { ...rawLv1, version: 4 },
+    };
+    const m1 = validateAndMigrateSave(v4Lv1);
+    expect(m1.version).toBe(SAVE_VERSION);
+    expect(m1.stock.listed).toBe(false);
+
+    const stLv5 = createInitialState("v4迁移五级");
+    stLv5.level = 5;
+    const rawLv5 = JSON.parse(JSON.stringify(stLv5)) as Record<string, unknown>;
+    delete rawLv5.stock;
+    const v4Lv5 = {
+      saveVersion: 4,
+      companyName: stLv5.companyName,
+      summary: { day: 120, level: 5, funds: stLv5.funds, reputation: 1200, modelsCount: 3, staffCount: 15 },
+      state: { ...rawLv5, version: 4, totalMinutes: 120 * 1440 },
+    };
+    const m5 = validateAndMigrateSave(v4Lv5);
+    expect(m5.version).toBe(SAVE_VERSION);
+    expect(m5.stock.listed).toBe(true);
+    expect(m5.stock.price).toBeGreaterThan(0);
   });
 });

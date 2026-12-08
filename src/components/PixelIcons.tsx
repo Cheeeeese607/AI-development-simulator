@@ -54,6 +54,7 @@ export type PxIconName =
   | "briefcase"
   | "compass"
   | "chart"
+  | "stock"
   | "user"
   | "dev";
 
@@ -534,6 +535,17 @@ const ICONS: Record<PxIconName, ReactNode> = {
       <rect x="3" y="8" width="2" height="4" fill="#38bdf8" />
       <rect x="7" y="5" width="2" height="7" fill="#10b981" />
       <rect x="11" y="3" width="2" height="9" fill="#f59e0b" />
+    </>
+  ),
+  stock: (
+    <>
+      <rect x="1" y="13" width="14" height="2" fill="#1e293b" />
+      <rect x="3" y="6" width="2" height="6" fill="#10b981" />
+      <rect x="4" y="4" width="1" height="2" fill="#059669" />
+      <rect x="7" y="7" width="2" height="5" fill="#e11d48" />
+      <rect x="8" y="5" width="1" height="2" fill="#be123c" />
+      <rect x="11" y="3" width="2" height="9" fill="#10b981" />
+      <rect x="12" y="1" width="1" height="2" fill="#059669" />
     </>
   ),
   user: (

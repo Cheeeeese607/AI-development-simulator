@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ARCH_INFO, FOCUS_LABEL, MODEL_NAME_PARTS, getBlueprint, topActiveNpcModels } from "../game/catalog";
 import { freeTflops } from "../game/engine";
 import { STRATEGY_INFO, modelServingRequirements } from "../game/formulas";
@@ -43,6 +43,9 @@ export function BenchmarkModal({
   onClose,
 }: BenchmarkModalProps) {
   const result = project.benchmarkResult;
+  const resultRef = useRef(result);
+  resultRef.current = result;
+  const hasResult = Boolean(result);
   const [stage, setStage] = useState<"ready" | "rolling" | "done">(result ? "done" : "ready");
   const [lockedCount, setLockedCount] = useState(result ? METRIC_META.length : 0);
   const [jitter, setJitter] = useState<number[]>(METRIC_META.map(() => 50));
@@ -51,7 +54,7 @@ export function BenchmarkModal({
   const [shake, setShake] = useState(false);
 
   useEffect(() => {
-    if (stage !== "rolling" || !result) return;
+    if (stage !== "rolling" || !hasResult) return;
     let locked = 0;
     const jitterTimer = window.setInterval(() => {
       setJitter(METRIC_META.map(() => 18 + Math.floor(Math.random() * 78)));
@@ -66,7 +69,8 @@ export function BenchmarkModal({
         window.clearInterval(jitterTimer);
         window.clearInterval(lockTimer);
         setStage("done");
-        const grand = result.tier === "S" || result.tier === "S+";
+        const curRes = resultRef.current;
+        const grand = curRes?.tier === "S" || curRes?.tier === "S+";
         sound.fanfare(grand);
         if (grand) {
           setShake(true);
@@ -79,9 +83,10 @@ export function BenchmarkModal({
       window.clearInterval(jitterTimer);
       window.clearInterval(lockTimer);
     };
-  }, [stage, result]);
+  }, [stage, hasResult]);
 
   const startCeremony = () => {
+    if (stage === "rolling") return;
     setLockedCount(0);
     setStage("rolling");
     if (!project.benchmarkResult) {

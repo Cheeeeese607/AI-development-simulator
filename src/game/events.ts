@@ -1,4 +1,5 @@
 import { DATASET_OFFERS, DIFFICULTY_INFO, SHADY_DATASET, generateEmployee, mulberry32, getHardware, FACTION_LABEL } from "./catalog";
+import { applyStockShock } from "./stock";
 import type { Employee, GameState, PendingEvent, Project } from "./types";
 import { addLog, clamp, dayOf, getEmployee, getProject, newId, pickOne, removeEmployee, rnd, toast, fmtMoney } from "./util";
 
@@ -300,7 +301,7 @@ export const EVENTS: EventDef[] = [
     id: "ev_shady", category: "数据伦理", speaker: "神秘中间人", weight: 7,
     eligible: (s) => (s.level >= 2 && !s.flags.shady ? {} : null),
     title: () => "来路不明的高质量语料",
-    text: () => "有人私信你：“我手上有 15TB 全网爬取的高质量语料，质量极高，来源……你别问。”价格 $8,000。",
+    text: () => "有人私信你：“我手上有 24TB 全网爬取的高质量语料，质量极高，来源……你别问。”价格 $8,000。",
     choices: [
       { id: "buy", label: "买下！", hint: "获得高质量数据集，但法务风险极高" },
       { id: "refuse", label: "拒绝", hint: "技术圈声望 +2" },
@@ -444,7 +445,7 @@ export const EVENTS: EventDef[] = [
     resolve: (s, ch) => {
       const hq = ch === "filter" && s.funds >= 2000;
       if (hq) s.funds -= 2000;
-      s.datasets.push({ id: newId(s, "ds"), name: `用户反馈 #${s.datasets.filter((d) => d.source === "feedback").length + 1}`, source: "feedback", sizeTB: 0.25, quality: hq ? 82 : 58, diversity: 60, bias: hq ? 22 : 38, freshness: 95, legalRisk: 8, domain: "mixed" });
+      s.datasets.push({ id: newId(s, "ds"), name: `用户反馈 #${s.datasets.filter((d) => d.source === "feedback").length + 1}`, source: "feedback", sizeTB: 1.2, quality: hq ? 82 : 58, diversity: 60, bias: hq ? 22 : 38, freshness: 95, legalRisk: 8, domain: "mixed" });
       return "反馈数据已入库。";
     },
   },
@@ -513,10 +514,55 @@ export function resolveEvent(s: GameState, choiceId: string): void {
   const pe = s.pendingEvent;
   if (!pe) return;
   const def = getEventDef(pe.eventId);
+  const before = {
+    rep: s.reputation,
+    tech: s.techCommunityRep,
+    user: s.userRep,
+    reg: s.regulatoryRisk,
+    empCount: s.employees.length,
+  };
   const msg = def.resolve(s, choiceId, pe.ctx);
   const choice = pe.choices.find((c) => c.id === choiceId);
   addLog(s, "event", pe.title, `${choice?.label ?? choiceId} — ${msg}`);
   toast(s, msg, "info");
+
+  if (s.stock?.listed) {
+    const dRep = s.reputation - before.rep;
+    const dTech = s.techCommunityRep - before.tech;
+    const dUser = s.userRep - before.user;
+    const dReg = s.regulatoryRisk - before.reg;
+    const empLost = before.empCount - s.employees.length;
+
+    let basePct = 0;
+    if (pe.eventId === "ev_emerge") basePct = 0.07;
+    else if (
+      pe.eventId === "ev_jailbreak" ||
+      pe.eventId === "ev_halluc" ||
+      pe.eventId === "ev_bias" ||
+      pe.eventId === "ev_deepfake" ||
+      pe.eventId === "ev_privacy" ||
+      pe.eventId === "ev_regulator"
+    ) {
+      basePct = -0.03;
+    } else if (pe.eventId === "ev_rival") {
+      basePct = -0.04;
+    } else if (pe.eventId === "ev_outage") {
+      basePct = choiceId === "ac" ? -0.01 : -0.04;
+    } else if (pe.eventId === "ev_media") {
+      basePct = choiceId === "yes" ? 0.03 : 0.04;
+    } else if (pe.eventId === "ev_vc" || pe.eventId === "ev_grant") {
+      basePct = choiceId === "take" || choiceId === "apply" ? 0.05 : 0;
+    } else if (pe.eventId === "ev_poach") {
+      basePct = empLost > 0 ? -0.045 : 0.015;
+    }
+
+    const opinionPct = dUser * 0.008 + dTech * 0.005 + dRep * 0.004 - dReg * 0.007;
+    const totalPct = clamp(basePct + opinionPct, -0.20, 0.20);
+    if (Math.abs(totalPct) >= 0.015) {
+      applyStockShock(s, totalPct, `${pe.title}（${choice?.label ?? choiceId}）`);
+    }
+  }
+
   s.pendingEvent = null;
   s.eventCooldownDay = dayOf(s.totalMinutes);
   void fmtMoney;

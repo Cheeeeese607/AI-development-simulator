@@ -1,4 +1,5 @@
 import { HARDWARE, createInitialRivalEcosystem, generateNpcModelRelease, mulberry32 } from "./catalog";
+import { createInitialStockState } from "./stock";
 import { SAVE_VERSION, type Difficulty, type GameState, type NpcModel, type RivalStudioState } from "./types";
 import { calendarOf, dayOf } from "./util";
 
@@ -226,6 +227,20 @@ const MIGRATIONS: Record<number, (state: Record<string, unknown>) => Record<stri
       pendingAwards,
       rivalStudios,
       npcModels,
+    };
+  },
+  // v4 -> v5: add listed stock market state (unlocked at Lv.5)
+  4: (s) => {
+    const level = Number(s.level ?? 1);
+    const day = dayOf(Number(s.totalMinutes ?? 530));
+    const existing = s.stock as Record<string, unknown> | undefined;
+    const stock =
+      existing && typeof existing === "object" && typeof existing.price === "number"
+        ? existing
+        : createInitialStockState(level >= 5, day, level >= 5 ? 120 : 100);
+    return {
+      ...s,
+      stock,
     };
   },
 };

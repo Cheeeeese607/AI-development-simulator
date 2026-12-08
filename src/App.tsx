@@ -19,6 +19,7 @@ import {
   advanceMinutes,
   assignEmployeeToProject,
   buyHardware,
+  buyStock,
   canSkipNight,
   cancelCloud,
   createInitialState,
@@ -37,6 +38,7 @@ import {
   runProjectBenchmark,
   scrapProject,
   selectTechRoute,
+  sellStock,
   setSpeed,
   skipNight,
   startProject,
@@ -76,6 +78,7 @@ const FAB_MENU_ITEMS: { id: FacilityTab; icon: PxIconName; label: string }[] = [
   { id: "models", icon: "models", label: "模型运营" },
   { id: "ranking", icon: "ranking", label: "全球榜单" },
   { id: "company", icon: "company", label: "公司成长" },
+  { id: "stock", icon: "stock", label: "股票市场" },
   { id: "log", icon: "log", label: "研发日志" },
   { id: "settings", icon: "settings", label: "设置" },
 ];
@@ -362,9 +365,9 @@ export function App() {
           }}
         />
 
-        {/* Top-Left Kairosoft Action Cluster (Menu + Develop + Skip Night) */}
-        <div className="absolute top-2 left-2 z-30 flex flex-col items-start gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        {/* Top-Left Kairosoft Action Cluster (Menu + Develop + Skip Night) + Below-Menu Toast Stack */}
+        <div className="pointer-events-none absolute top-2 left-2 z-30 flex flex-col items-start gap-1.5 max-w-[calc(100%-1rem)]">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -410,7 +413,7 @@ export function App() {
           </div>
 
           {menuOpen && (
-            <div className="px-box bg-[#fdf6e3] p-2 grid grid-cols-3 gap-1.5 w-60 sm:w-64 shadow-[4px_4px_0_#0f0d1a]">
+            <div className="pointer-events-auto px-box bg-[#fdf6e3] p-2 grid grid-cols-3 gap-1.5 w-60 sm:w-64 shadow-[4px_4px_0_#0f0d1a]">
               {FAB_MENU_ITEMS.map((item) => (
                 <button
                   key={item.id}
@@ -420,35 +423,42 @@ export function App() {
                     setMenuOpen(false);
                     setFacilityTab(item.id);
                   }}
-                  className="px-btn bg-white hover:bg-amber-200 py-2 px-1 flex flex-col items-center justify-center gap-1 text-xs"
+                  className="relative px-btn bg-white hover:bg-amber-200 py-2 px-1 flex flex-col items-center justify-center gap-1 text-xs"
                 >
+                  {item.id === "stock" && game.level < 5 && (
+                    <span className="absolute top-0.5 right-0.5 px-1 bg-slate-200 border border-[#1e1b2e] text-[9px] font-black leading-tight">
+                      Lv.5
+                    </span>
+                  )}
                   <PxIcon name={item.icon} size={18} />
                   <span className="font-bold text-[11px]">{item.label}</span>
                 </button>
               ))}
             </div>
           )}
-        </div>
 
-        {/* Auto-expiring / Click-to-dismiss Toast Stack (Top-Center) */}
-        <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-1.5 w-[min(92vw,22rem)]">
-          {game.toasts.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => {
-                toastSeenAtRef.current.delete(t.id);
-                setGame((prev) => (prev ? dismissToast(prev, t.id) : prev));
-              }}
-              title="点击立即关闭"
-              className={`pointer-events-auto cursor-pointer text-left px-3 py-1.5 text-xs font-bold border-2 border-[#1e1b2e] shadow-[2px_2px_0_#1e1b2e] hover:brightness-105 flex items-center gap-1.5 ${
-                t.kind === "good" ? "bg-emerald-300 text-[#1e1b2e]" : t.kind === "bad" ? "bg-rose-400 text-white" : "bg-[#fffbeb] text-[#1e1b2e]"
-              }`}
-            >
-              <PxIcon name={t.kind === "good" ? "check" : t.kind === "bad" ? "warning" : "bulb"} size={14} />
-              <span>{t.text}</span>
-            </button>
-          ))}
+          {/* Auto-expiring / Click-to-dismiss Toast Stack positioned cleanly below Menu */}
+          {game.toasts.length > 0 && (
+            <div className="pointer-events-none flex flex-col items-start gap-1.5 w-[min(calc(100vw-1.5rem),22rem)]">
+              {game.toasts.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    toastSeenAtRef.current.delete(t.id);
+                    setGame((prev) => (prev ? dismissToast(prev, t.id) : prev));
+                  }}
+                  title="点击立即关闭"
+                  className={`pointer-events-auto cursor-pointer max-w-full text-left px-3 py-1.5 text-xs font-bold border-2 border-[#1e1b2e] shadow-[2px_2px_0_#1e1b2e] hover:brightness-105 flex items-center gap-1.5 ${
+                    t.kind === "good" ? "bg-emerald-300 text-[#1e1b2e]" : t.kind === "bad" ? "bg-rose-400 text-white" : "bg-[#fffbeb] text-[#1e1b2e]"
+                  }`}
+                >
+                  <PxIcon name={t.kind === "good" ? "check" : t.kind === "bad" ? "warning" : "bulb"} size={14} />
+                  <span>{t.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Floating Parallel Projects Overlay (Top-Right) */}
@@ -580,6 +590,7 @@ export function App() {
 
       {benchmarkProject && (
         <BenchmarkModal
+          key={benchmarkProject.id}
           state={game}
           project={benchmarkProject}
           onRunBenchmark={(pid) => {
@@ -709,6 +720,14 @@ export function App() {
           onAcceptFunding={() => {
             sound.coin();
             setGame((prev) => (prev ? acceptFunding(prev) : prev));
+          }}
+          onBuyStock={(shares) => {
+            sound.coin();
+            setGame((prev) => (prev ? buyStock(prev, shares) : prev));
+          }}
+          onSellStock={(shares) => {
+            sound.coin();
+            setGame((prev) => (prev ? sellStock(prev, shares) : prev));
           }}
           onSetSpeed={(s) => {
             sound.click();

@@ -1,4 +1,4 @@
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export type Difficulty = "easy" | "normal" | "hard";
 
@@ -319,6 +319,38 @@ export interface Settings {
   sound: boolean;
 }
 
+export interface StockHistoryPoint {
+  day: number;
+  price: number;
+  changePct: number;
+  reason?: string;
+}
+
+export interface StockNewsItem {
+  id: string;
+  day: number;
+  minute: number;
+  title: string;
+  impactPct: number;
+  kind: "good" | "bad" | "neutral";
+}
+
+export interface StockMarketState {
+  listed: boolean;
+  ticker: string;
+  listedAtDay: number;
+  price: number;
+  prevPrice: number;
+  fairValue: number;
+  sentiment: number;
+  totalShares: number;
+  ownedShares: number;
+  avgBuyPrice: number;
+  realizedPnl: number;
+  history: StockHistoryPoint[];
+  news: StockNewsItem[];
+}
+
 export interface GameState {
   version: number;
   difficulty: Difficulty;
@@ -358,5 +390,6 @@ export interface GameState {
   nextId: number;
   flags: Record<string, boolean>;
   dataGB: number;
+  stock: StockMarketState;
   toasts: { id: string; text: string; kind: "info" | "good" | "bad" }[];
 }

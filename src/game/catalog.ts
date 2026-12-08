@@ -239,10 +239,10 @@ export const BLUEPRINTS: Blueprint[] = [
   { id: "h_interp", track: "hidden", name: "可解释性研究 Interpretability", desc: "打开黑盒，发顶会论文", architecture: "transformer", focus: "agi", days: 9, minTflops: 250, cost: 12000, unlockLevel: 3, minTeam: 3, ceiling: 76 },
 ];
 
-export const TRACK_INFO: Record<Track, { label: string; color: string; desc: string }> = {
-  flagship: { label: "旗舰模型", color: "#e5484d", desc: "高投入高回报" },
-  side: { label: "垂直应用", color: "#2bb6a3", desc: "轻量快出" },
-  hidden: { label: "前沿研究", color: "#8e6cff", desc: "安全与开源" },
+export const TRACK_INFO: Record<Track, { label: string; shortLabel: string; color: string; desc: string }> = {
+  flagship: { label: "旗舰模型", shortLabel: "旗舰", color: "#e5484d", desc: "高投入高回报" },
+  side: { label: "垂直应用", shortLabel: "轻量", color: "#2bb6a3", desc: "轻量快出" },
+  hidden: { label: "前沿研究", shortLabel: "研究", color: "#8e6cff", desc: "安全与开源" },
 };
 
 export function getBlueprint(id: string): Blueprint {
@@ -267,17 +267,17 @@ export interface Hardware {
 }
 
 export const HARDWARE: Hardware[] = [
-  { id: "c_4090", name: "RTX 4090 云节点", kind: "cloud", tflops: 80, storageTB: 4, price: 180, power: 0, unlockLevel: 1, desc: "消费级显卡租用，便宜好用" },
-  { id: "c_a100", name: "8×A100 Pod", kind: "cloud", tflops: 400, storageTB: 12, price: 1100, power: 0, unlockLevel: 1, desc: "经典训练卡集群" },
-  { id: "c_h100", name: "8×H100 HGX", kind: "cloud", tflops: 1200, storageTB: 30, price: 3200, power: 0, unlockLevel: 2, desc: "大模型训练主力" },
-  { id: "c_gb200", name: "GB200 NVL72 分片", kind: "cloud", tflops: 3600, storageTB: 80, price: 9200, power: 0, unlockLevel: 3, desc: "新一代旗舰算力" },
-  { id: "o_4090", name: "4×RTX 4090 工作站", kind: "own", tflops: 280, storageTB: 12, price: 14000, power: 25, unlockLevel: 1, desc: "放在办公室的小钢炮" },
-  { id: "o_a100", name: "8×A100 机柜", kind: "own", tflops: 420, storageTB: 32, price: 95000, power: 90, unlockLevel: 2, desc: "自建机房基础款" },
-  { id: "o_h100", name: "8×H100 旗舰机柜", kind: "own", tflops: 1300, storageTB: 80, price: 280000, power: 220, unlockLevel: 3, desc: "有排队、有溢价、有面子" },
-  { id: "o_b200", name: "B200 液冷超算", kind: "own", tflops: 4200, storageTB: 200, price: 980000, power: 620, unlockLevel: 4, desc: "科技树顶端的暴力美学" },
-  { id: "s_nas_20", name: "企业级 NAS 存储柜", kind: "storage", tflops: 0, storageTB: 20, price: 3500, power: 8, unlockLevel: 1, desc: "高性价比数据存储扩容" },
-  { id: "s_nvme_80", name: "全闪存 NVMe 阵列", kind: "storage", tflops: 0, storageTB: 80, price: 12000, power: 25, unlockLevel: 2, desc: "高速读写大型语料库" },
-  { id: "s_lake_300", name: "分布式数据湖机柜", kind: "storage", tflops: 0, storageTB: 300, price: 45000, power: 80, unlockLevel: 3, desc: "海量多模态数据底座" },
+  { id: "c_4090", name: "RTX 4090 云节点", kind: "cloud", tflops: 80, storageTB: 1, price: 180, power: 0, unlockLevel: 1, desc: "消费级显卡租用，便宜好用" },
+  { id: "c_a100", name: "8×A100 Pod", kind: "cloud", tflops: 400, storageTB: 3, price: 1100, power: 0, unlockLevel: 1, desc: "经典训练卡集群" },
+  { id: "c_h100", name: "8×H100 HGX", kind: "cloud", tflops: 1200, storageTB: 6, price: 3200, power: 0, unlockLevel: 2, desc: "大模型训练主力" },
+  { id: "c_gb200", name: "GB200 NVL72 分片", kind: "cloud", tflops: 3600, storageTB: 14, price: 9200, power: 0, unlockLevel: 3, desc: "新一代旗舰算力" },
+  { id: "o_4090", name: "4×RTX 4090 工作站", kind: "own", tflops: 280, storageTB: 4, price: 14000, power: 25, unlockLevel: 1, desc: "放在办公室的小钢炮" },
+  { id: "o_a100", name: "8×A100 机柜", kind: "own", tflops: 420, storageTB: 8, price: 95000, power: 90, unlockLevel: 2, desc: "自建机房基础款" },
+  { id: "o_h100", name: "8×H100 旗舰机柜", kind: "own", tflops: 1300, storageTB: 16, price: 280000, power: 220, unlockLevel: 3, desc: "有排队、有溢价、有面子" },
+  { id: "o_b200", name: "B200 液冷超算", kind: "own", tflops: 4200, storageTB: 32, price: 980000, power: 620, unlockLevel: 4, desc: "科技树顶端的暴力美学" },
+  { id: "s_nas_20", name: "企业级 NAS 存储柜", kind: "storage", tflops: 0, storageTB: 12, price: 4500, power: 10, unlockLevel: 1, desc: "高性价比数据存储扩容" },
+  { id: "s_nvme_80", name: "全闪存 NVMe 阵列", kind: "storage", tflops: 0, storageTB: 36, price: 16000, power: 28, unlockLevel: 2, desc: "高速读写大型语料库" },
+  { id: "s_lake_300", name: "分布式数据湖机柜", kind: "storage", tflops: 0, storageTB: 100, price: 55000, power: 90, unlockLevel: 3, desc: "海量多模态数据底座" },
 ];
 
 export function getHardware(id: string): Hardware {
@@ -310,23 +310,23 @@ export interface DatasetOffer extends Omit<Dataset, "id"> {
 }
 
 export const DATASET_OFFERS: DatasetOffer[] = [
-  { offerId: "d_wiki", name: "维基+公版书籍", source: "public", sizeTB: 1, quality: 72, diversity: 50, bias: 38, freshness: 45, legalRisk: 3, domain: "general", price: 500, unlockLevel: 1, desc: "免费公开数据里的优等生" },
-  { offerId: "d_crawl", name: "Common Crawl 精选", source: "public", sizeTB: 8, quality: 45, diversity: 72, bias: 62, freshness: 40, legalRisk: 18, domain: "mixed", price: 1000, unlockLevel: 1, desc: "量大管饱，但偏见和噪声也管饱" },
-  { offerId: "d_github", name: "开源代码仓库", source: "public", sizeTB: 3, quality: 62, diversity: 40, bias: 30, freshness: 55, legalRisk: 14, domain: "coding", price: 2000, unlockLevel: 1, desc: "程序员们留下的宝藏" },
-  { offerId: "d_synth", name: "合成数据流水线", source: "self", sizeTB: 0.8, quality: 58, diversity: 66, bias: 40, freshness: 80, legalRisk: 4, domain: "mixed", price: 3000, unlockLevel: 1, repeatable: true, desc: "用大模型教小模型，便宜但会自我循环" },
-  { offerId: "d_crowd", name: "众包标注任务", source: "self", sizeTB: 0.3, quality: 76, diversity: 55, bias: 26, freshness: 85, legalRisk: 4, domain: "mixed", price: 5000, unlockLevel: 1, repeatable: true, desc: "花钱请人一条条标，质量高" },
-  { offerId: "d_code_lic", name: "授权代码语料库", source: "purchased", sizeTB: 2, quality: 88, diversity: 55, bias: 22, freshness: 75, legalRisk: 4, domain: "coding", price: 30000, unlockLevel: 1, desc: "已清洗、带授权，编程分必备" },
-  { offerId: "d_art_lic", name: "授权图文美术数据", source: "purchased", sizeTB: 4, quality: 88, diversity: 62, bias: 28, freshness: 70, legalRisk: 6, domain: "art", price: 35000, unlockLevel: 2, desc: "画师们授权的高品质作品" },
-  { offerId: "d_med_lic", name: "医疗/法律专业语料", source: "purchased", sizeTB: 1.2, quality: 92, diversity: 38, bias: 20, freshness: 78, legalRisk: 5, domain: "enterprise", price: 40000, unlockLevel: 2, desc: "垂直领域的高客单价门票" },
-  { offerId: "d_reason_lic", name: "数学/推理思维链数据", source: "purchased", sizeTB: 0.9, quality: 94, diversity: 48, bias: 18, freshness: 82, legalRisk: 3, domain: "agi", price: 50000, unlockLevel: 3, desc: "让模型学会慢慢想" },
-  { offerId: "d_safety", name: "红队对抗样本集", source: "purchased", sizeTB: 0.2, quality: 90, diversity: 50, bias: 14, freshness: 90, legalRisk: 2, domain: "safety", price: 18000, unlockLevel: 2, desc: "刀枪不入的第一步" },
-  { offerId: "d_multimodal", name: "多模态视频语料", source: "purchased", sizeTB: 12, quality: 82, diversity: 85, bias: 34, freshness: 85, legalRisk: 10, domain: "art", price: 120000, unlockLevel: 3, desc: "海量视频文本对齐数据" },
+  { offerId: "d_wiki", name: "维基+公版书籍", source: "public", sizeTB: 2, quality: 72, diversity: 50, bias: 38, freshness: 45, legalRisk: 3, domain: "general", price: 500, unlockLevel: 1, desc: "免费公开数据里的优等生" },
+  { offerId: "d_crawl", name: "Common Crawl 精选", source: "public", sizeTB: 14, quality: 45, diversity: 72, bias: 62, freshness: 40, legalRisk: 18, domain: "mixed", price: 1000, unlockLevel: 1, desc: "量大管饱，但偏见和噪声也管饱" },
+  { offerId: "d_github", name: "开源代码仓库", source: "public", sizeTB: 6, quality: 62, diversity: 40, bias: 30, freshness: 55, legalRisk: 14, domain: "coding", price: 2000, unlockLevel: 1, desc: "程序员们留下的宝藏" },
+  { offerId: "d_synth", name: "合成数据流水线", source: "self", sizeTB: 2.5, quality: 58, diversity: 66, bias: 40, freshness: 80, legalRisk: 4, domain: "mixed", price: 3000, unlockLevel: 1, repeatable: true, desc: "用大模型教小模型，便宜但会自我循环" },
+  { offerId: "d_crowd", name: "众包标注任务", source: "self", sizeTB: 1.5, quality: 76, diversity: 55, bias: 26, freshness: 85, legalRisk: 4, domain: "mixed", price: 5000, unlockLevel: 1, repeatable: true, desc: "花钱请人一条条标，质量高" },
+  { offerId: "d_code_lic", name: "授权代码语料库", source: "purchased", sizeTB: 5, quality: 88, diversity: 55, bias: 22, freshness: 75, legalRisk: 4, domain: "coding", price: 30000, unlockLevel: 1, desc: "已清洗、带授权，编程分必备" },
+  { offerId: "d_art_lic", name: "授权图文美术数据", source: "purchased", sizeTB: 9, quality: 88, diversity: 62, bias: 28, freshness: 70, legalRisk: 6, domain: "art", price: 35000, unlockLevel: 2, desc: "画师们授权的高品质作品" },
+  { offerId: "d_med_lic", name: "医疗/法律专业语料", source: "purchased", sizeTB: 4, quality: 92, diversity: 38, bias: 20, freshness: 78, legalRisk: 5, domain: "enterprise", price: 40000, unlockLevel: 2, desc: "垂直领域的高客单价门票" },
+  { offerId: "d_reason_lic", name: "数学/推理思维链数据", source: "purchased", sizeTB: 3.5, quality: 94, diversity: 48, bias: 18, freshness: 82, legalRisk: 3, domain: "agi", price: 50000, unlockLevel: 3, desc: "让模型学会慢慢想" },
+  { offerId: "d_safety", name: "红队对抗样本集", source: "purchased", sizeTB: 1.5, quality: 90, diversity: 50, bias: 14, freshness: 90, legalRisk: 2, domain: "safety", price: 18000, unlockLevel: 2, desc: "刀枪不入的第一步" },
+  { offerId: "d_multimodal", name: "多模态视频语料", source: "purchased", sizeTB: 28, quality: 82, diversity: 85, bias: 34, freshness: 85, legalRisk: 10, domain: "art", price: 120000, unlockLevel: 3, desc: "海量视频文本对齐数据" },
 ];
 
 export const SHADY_DATASET: Omit<Dataset, "id"> = {
   name: "神秘爬取全网语料(灰)",
   source: "purchased",
-  sizeTB: 15,
+  sizeTB: 24,
   quality: 90,
   diversity: 92,
   bias: 45,
@@ -351,7 +351,23 @@ export const LEVELS: LevelDef[] = [
   { level: 2, name: "初创实验室", maxTeam: 7, slots: 3, repReq: 40, cost: 60000, unlocks: "Diffusion/MoE · 前沿研究 · 技术路线 · H100 云" },
   { level: 3, name: "AI 研究院", maxTeam: 10, slots: 4, repReq: 180, cost: 250000, unlocks: "多模态 · 自建 H100 · GB200 · 推理旗舰" },
   { level: 4, name: "独角兽公司", maxTeam: 14, slots: 5, repReq: 480, cost: 1000000, unlocks: "AI Agent · B200 超算 · 客服 Agent" },
-  { level: 5, name: "AI 巨头", maxTeam: 20, slots: 6, repReq: 1000, cost: 4000000, unlocks: "具身智能 · Proto-AGI" },
+  { level: 5, name: "AI 巨头", maxTeam: 20, slots: 6, repReq: 1000, cost: 4000000, unlocks: "具身智能 · Proto-AGI · 上市股票系统 (IPO)" },
+];
+
+export const STOCK_NEWS_BULL = [
+  "科技板块集体走强，机构上调 AI 赛道目标价",
+  "多路主力资金涌入人工智能板块，算力与应用齐涨",
+  "宏观政策释放算力基建利好，市场情绪高涨",
+  "开发者社区口碑持续发酵，客户付费意愿提升",
+  "权威研报称公司技术护城河稳固，建议增持",
+];
+
+export const STOCK_NEWS_BEAR = [
+  "AI 估值泡沫讨论再起，科技成长股普遍回调",
+  "监管风声收紧，市场对行业合规成本表示担忧",
+  "算力供应链波动引发市场避险情绪",
+  "社交媒体出现模型同质化质疑，资金短暂流出",
+  "美债收益率攀升压制高成长科技股估值",
 ];
 
 export interface RouteDef {

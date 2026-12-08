@@ -116,7 +116,7 @@ export function predictSchedule(startHour: number, endHour: number, workWeekends
 
 // ------------------------------------------------------------------ data score
 export function neededTB(minTflops: number): number {
-  return clamp(minTflops / 400, 0.3, 20);
+  return clamp(minTflops / 180, 1.0, 45);
 }
 
 export function dataScoreOf(datasets: Dataset[], focus: Focus, minTflops: number, qualityBonus = 0): { score: number; legalRisk: number; avgBias: number } {
@@ -343,7 +343,7 @@ export function estimateProjectBudget(
   const mult = DIFFICULTY_INFO[difficulty].costMult;
   const baseCost = Math.round(bp.cost * mult);
   const staffCost = Math.round(employees.reduce((sum, e) => sum + Math.round(e.salaryMonthly * 0.12), 0) * mult);
-  const dataCost = Math.round(datasets.reduce((sum, d) => sum + 400 + d.sizeTB * 350, 0) * mult);
+  const dataCost = Math.round(datasets.reduce((sum, d) => sum + 400 + d.sizeTB * 160, 0) * mult);
   const computeCost = Math.round(Math.max(0, allocatedTflops - bp.minTflops) * 4 * mult);
   const total = Math.round((baseCost + staffCost + dataCost + computeCost) / 100) * 100;
   return { baseCost, staffCost, dataCost, computeCost, total };
@@ -356,7 +356,13 @@ export function modelServingRequirements(
   const baseTF = Math.max(20, Math.round((bp.minTflops * 0.25) / 5) * 5);
   const factor = strategy === "closed" ? 1.0 : strategy === "open_then_closed" ? 0.5 : strategy === "open" ? 0.35 : 0.4;
   const servingTflops = Math.max(15, Math.round((baseTF * factor) / 5) * 5);
-  const storageTB = bp.track === "flagship" ? 1.5 : bp.track === "side" ? 0.4 : 0.3;
+  const rawStorage =
+    bp.track === "flagship"
+      ? 4 + Math.round((bp.minTflops / 500) * 1.5 * 2) / 2
+      : bp.track === "side"
+        ? 1.5 + Math.round((bp.minTflops / 200) * 0.5 * 2) / 2
+        : 1.2 + Math.round((bp.minTflops / 200) * 0.4 * 2) / 2;
+  const storageTB = Number(rawStorage.toFixed(1));
   return { servingTflops, storageTB };
 }
 

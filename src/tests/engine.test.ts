@@ -4,17 +4,25 @@ import {
   acquireDataset,
   advanceMinutes,
   buyHardware,
+  buyStock,
   canSkipNight,
   createInitialState,
+  dismissAwards,
+  dismissReport,
+  dismissToasts,
+  handleEventChoice,
   publishProjectModel,
   retireModel,
   runProjectBenchmark,
+  sellStock,
   servingTflops,
   skipNight,
   startProject,
   tickGameMinute,
   updateSchedule,
+  upgradeCompany,
 } from "../game/engine";
+import { createPendingEvent } from "../game/events";
 import { computeRevenue, estimateProjectBudget, predictSchedule } from "../game/formulas";
 import type { BenchmarkResult } from "../game/types";
 import { dayOf, freeStorageTB, hourOf, monthlyPayroll, totalStorageTB } from "../game/util";
@@ -215,19 +223,16 @@ describe("Game Engine Simulation", () => {
   it("enforces storage capacity when acquiring datasets and allows NAS expansion", () => {
     let s = createInitialState("存储扩容测试");
     s.funds = 500_000;
-    // Starter storage: 4 (base) + 12 (o_4090) = 16 TB; starter dataset = 1 TB => 15 TB free
-    expect(totalStorageTB(s)).toBe(16);
-    // Acquiring 8TB Crawl + 12TB Multimodal (=20TB) cannot both fit without NAS expansion
-    s = acquireDataset(s, "d_crawl");
-    expect(s.datasets.some((d) => d.name.includes("Common Crawl"))).toBe(true);
-    s.level = 3;
+    // Starter storage: 2 (base) + 4 (o_4090) = 6 TB; starter dataset = 2 TB => 4 TB free
+    expect(totalStorageTB(s)).toBe(6);
+    // Acquiring 14TB Crawl is blocked without NAS expansion
     const before = s.datasets.length;
-    s = acquireDataset(s, "d_multimodal"); // needs 12 TB, only 7 TB free -> blocked
+    s = acquireDataset(s, "d_crawl");
     expect(s.datasets.length).toBe(before);
 
-    s = buyHardware(s, "s_nas_20"); // +20 TB instant spot delivery
-    expect(totalStorageTB(s)).toBe(36);
-    s = acquireDataset(s, "d_multimodal");
+    s = buyHardware(s, "s_nas_20"); // +12 TB instant spot delivery -> 18 TB total (16 TB free)
+    expect(totalStorageTB(s)).toBe(18);
+    s = acquireDataset(s, "d_crawl");
     expect(s.datasets.length).toBe(before + 1);
   });
 
@@ -425,5 +430,172 @@ describe("Game Engine Simulation", () => {
     expect(hourOf(s.totalMinutes)).toBe(s.schedule.startHour);
     expect(s.employees[0].energy).toBeGreaterThan(70);
     expect(canSkipNight(s)).toBe(false);
+  });
+
+  it("paces Phase 1 data collection and Phase 2 training cleanly", () => {
+    let s = createInitialState("研发节奏测试");
+    s.funds = 500_000;
+    s = buyHardware(s, "o_4090"); // 560 TF total
+    s = startProject(s, {
+      blueprintId: "f_llm",
+      codename: "PacedLLM",
+      architecture: "transformer",
+      employeeIds: s.employees.map((e) => e.id),
+      datasetIds: [s.datasets[0].id],
+      allocatedTflops: 500,
+    });
+
+    // After 1 workday, Phase 1 (data) should still be in progress, not finished instantly
+    s = advanceMinutes(s, 1440);
+    if (s.pendingEvent) s.pendingEvent = null;
+    expect(s.projects[0].phase).toBe("data");
+    expect(s.projects[0].progress).toBeGreaterThan(10);
+    expect(s.projects[0].progress).toBeLessThan(100);
+
+    // Advance further until training completes (reasonable overall cadence)
+    let finishedDay = -1;
+    for (let d = 2; d <= 16; d++) {
+      s = advanceMinutes(s, 1440);
+      if (s.pendingEvent) s.pendingEvent = null;
+      if (s.projects[0].phase === "eval_ready") {
+        finishedDay = d;
+        break;
+      }
+    }
+    expect(finishedDay).toBeGreaterThanOrEqual(4);
+    expect(finishedDay).toBeLessThanOrEqual(15);
+  });
+
+  it("unlocks stock market at Lv.5 and supports profitable trading plus event/model/award catalysts", () => {
+    let s = createInitialState("股票测试科技");
+    expect(s.stock.listed).toBe(false);
+
+    // Trading blocked before Lv.5
+    const beforeLocked = buyStock(s, 100);
+    expect(beforeLocked.stock.ownedShares).toBe(0);
+
+    // Upgrade from Lv.4 -> Lv.5 triggers IPO
+    s.level = 4;
+    s.reputation = 2000;
+    s.funds = 20_000_000;
+    s = upgradeCompany(s);
+    expect(s.level).toBe(5);
+    expect(s.stock.listed).toBe(true);
+    expect(s.stock.price).toBeGreaterThan(0);
+    expect(s.stock.history.length).toBeGreaterThanOrEqual(1);
+
+    // Buy 500 shares, simulate price rise, sell 500 shares for realized profit
+    const fundsBeforeBuy = s.funds;
+    s = buyStock(s, 500);
+    expect(s.stock.ownedShares).toBe(500);
+    expect(s.funds).toBeLessThan(fundsBeforeBuy);
+
+    s.stock.price = Math.round((s.stock.price * 1.4) * 100) / 100;
+    s = sellStock(s, 500);
+    expect(s.stock.ownedShares).toBe(0);
+    expect(s.stock.realizedPnl).toBeGreaterThan(0);
+    expect(s.funds).toBeGreaterThan(fundsBeforeBuy);
+
+    // Step daily stock market over Year 1 before launching flagship on Day 350
+    for (let d = 0; d < 349; d++) {
+      s = advanceMinutes(s, 1440);
+      if (s.pendingEvent) s.pendingEvent = null;
+    }
+    expect(s.stock.history.length).toBe(60);
+
+    // Publishing an S+ flagship boosts stock price; retiring active flagship lowers it
+    s = buyHardware(s, "s_nas_20"); // instant storage expansion for flagship serving
+    s = startProject(s, {
+      blueprintId: "f_llm",
+      codename: "StockStar",
+      architecture: "transformer",
+      employeeIds: [s.employees[0].id, s.employees[1].id],
+      datasetIds: [s.datasets[0].id],
+      allocatedTflops: 280,
+    });
+    s.projects[0].phase = "eval_ready";
+    s.projects[0].progress = 100;
+    s.projects[0].benchmarkResult = {
+      coding: 99,
+      art: 99,
+      agi: 99,
+      knowledge: 99,
+      usability: 99,
+      safety: 99,
+      speed: 99,
+      value: 99,
+      overall: 99,
+      tier: "S+",
+      rivalBeat: 6,
+      hallucination: 4,
+    };
+    const pxBeforePublish = s.stock.price;
+    s = publishProjectModel(s, s.projects[0].id, "Star-SPlus", "closed");
+    expect(s.stock.price).toBeGreaterThan(pxBeforePublish);
+    expect(s.stock.news[0].title).toContain("Star-SPlus");
+    s = dismissReport(s);
+
+    // Advance to Year 2 Jan 1: winning annual awards boosts stock price
+    let pxBeforeWinAward = s.stock.price;
+    for (let d = 0; d < 15; d++) {
+      pxBeforeWinAward = s.stock.price;
+      s = advanceMinutes(s, 1440);
+      if (s.pendingEvent) s.pendingEvent = null;
+      if (s.pendingAwards) break;
+    }
+    expect(s.pendingAwards).not.toBeNull();
+    expect(s.stock.price).toBeGreaterThan(pxBeforeWinAward);
+    s = dismissAwards(s);
+
+    const pxBeforeRetire = s.stock.price;
+    s = retireModel(s, s.releasedModels[0].id);
+    expect(s.stock.price).toBeLessThan(pxBeforeRetire);
+
+    // PR crisis choice hurts stock price; breakthrough choice boosts it
+    s.pendingEvent = createPendingEvent(s, "ev_jailbreak", { modelId: s.releasedModels[0].id });
+    const pxBeforePr = s.stock.price;
+    s = handleEventChoice(s, "blame");
+    expect(s.stock.price).toBeLessThan(pxBeforePr);
+
+    s.pendingEvent = createPendingEvent(s, "ev_emerge", {});
+    const pxBeforeEmerge = s.stock.price;
+    s = handleEventChoice(s, "paper");
+    expect(s.stock.price).toBeGreaterThan(pxBeforeEmerge);
+
+    // Advance through Year 2 with no new models; Year 3 Jan 1 winning no awards hurts stock price
+    s.releasedModels = [];
+    let pxBeforeLoseAward = s.stock.price;
+    for (let d = 0; d < 365; d++) {
+      pxBeforeLoseAward = s.stock.price;
+      s = advanceMinutes(s, 1440);
+      if (s.pendingEvent) s.pendingEvent = null;
+      if (s.pendingAwards) break;
+    }
+    expect(s.pendingAwards).not.toBeNull();
+    expect(s.stock.price).toBeLessThan(pxBeforeLoseAward);
+  });
+
+  it("keeps project benchmarkResult reference identity intact when dismissing toasts", () => {
+    let s = createInitialState("跑分引用稳定性测试");
+    s.funds = 500_000;
+    s = startProject(s, {
+      blueprintId: "s_code",
+      codename: "StableBench",
+      architecture: "transformer",
+      employeeIds: [s.employees[0].id],
+      datasetIds: [s.datasets[0].id],
+      allocatedTflops: 150,
+    });
+    s.projects[0].phase = "eval_ready";
+    s = runProjectBenchmark(s, s.projects[0].id);
+    const benchRef = s.projects[0].benchmarkResult;
+    expect(benchRef).toBeDefined();
+
+    s.toasts.push({ id: "t_expire", text: "通知测试", kind: "info" });
+    const beforeCount = s.toasts.length;
+    const after = dismissToasts(s, ["t_expire"]);
+    expect(after.toasts.length).toBe(beforeCount - 1);
+    expect(after.toasts.some((t) => t.id === "t_expire")).toBe(false);
+    expect(after.projects[0].benchmarkResult).toBe(benchRef);
   });
 });
